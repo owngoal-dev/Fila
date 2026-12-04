@@ -43,31 +43,51 @@ enum ViewerRegistry {
         link: any LocalFileAccess,
         gallery: ImageGallery?,
     ) -> UIViewController {
+        // CAF is the one audio container `AVPlayer` does not demux — a CAF of
+        // lpcm, IMA4 or float samples fails its item outright — so it is handed
+        // to the Core Audio player before the table is consulted. Detection is
+        // by name and by magic both: a `.caf` that was renamed still says
+        // `caff` in its first four bytes.
+        if format == .audio, playsThroughCoreAudio(name: details.path, file: file) {
+            return CoreAudioPlayerViewController(details: details, file: file)
+        }
         switch format {
         case .propertyList:
-            PropertyListEditorViewController(details: details, file: file, link: link)
+            return PropertyListEditorViewController(details: details, file: file, link: link)
         case .machO:
-            MachOInspectorViewController(details: details, file: file, link: link)
+            return MachOInspectorViewController(details: details, file: file, link: link)
         case .archive:
-            ArchiveBrowserViewController(details: details, file: file, link: link)
+            return ArchiveBrowserViewController(details: details, file: file, link: link)
         case .image:
-            ImageViewerViewController(details: details, file: file, gallery: gallery)
+            return ImageViewerViewController(details: details, file: file, gallery: gallery)
         case .audio:
-            MediaPlayerViewController(details: details, file: file, isAudio: true)
+            return MediaPlayerViewController(details: details, file: file, isAudio: true)
         case .video:
-            MediaPlayerViewController(details: details, file: file, isAudio: false)
+            return MediaPlayerViewController(details: details, file: file, isAudio: false)
         case .pdf:
-            PDFViewerViewController(details: details, file: file)
+            return PDFViewerViewController(details: details, file: file)
         case .document:
-            DocumentViewerViewController(details: details, file: file)
+            return DocumentViewerViewController(details: details, file: file)
         case .text:
-            TextViewerViewController(details: details, file: file, link: link)
+            return TextViewerViewController(details: details, file: file, link: link)
         // A SQLite browser is a viewer several times the size of the others and
         // is deliberately deferred; until it exists the file is bytes, and bytes
         // have a viewer.
         case .sqlite, .binary:
-            HexViewerViewController(details: details, file: file)
+            return HexViewerViewController(details: details, file: file)
         }
+    }
+
+    /// A Core Audio container `AVPlayer` will not demux. `AVFileType.caf` exists
+    /// as a constant without the playback pipeline behind it, and this is the
+    /// only audio container in `FileFormat`'s list on the wrong side of that
+    /// line.
+    private static func playsThroughCoreAudio(name: String, file: DescriptorFile) -> Bool {
+        if (name as NSString).pathExtension.lowercased() == "caf" {
+            return true
+        }
+        guard let head = try? file.read(at: 0, count: 4), head.count == 4 else { return false }
+        return head == Data("caff".utf8)
     }
 }
 
