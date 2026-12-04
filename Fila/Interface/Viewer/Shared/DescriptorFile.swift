@@ -218,6 +218,13 @@ enum ViewerLimits {
     /// longer counts against it — a player reads its file through the descriptor
     /// and copies nothing — so this is the archive reader's ceiling alone.
     static let containerCopyByteCount = PreviewLimits.streamingFileByteCount
+
+    /// A Core Audio container is decoded by `AVAudioPlayer` from `Data`, so the
+    /// whole file is resident while it plays — the one viewer that cannot stream
+    /// what `AVPlayer` would have streamed. lpcm at 44.1 kHz stereo is about 10
+    /// MB a minute, and this ceiling is roughly an hour and a half of it: past
+    /// that the file is refused rather than allowed to jetsam the app.
+    static let coreAudioByteCount: Int64 = 512 * 1024 * 1024
 }
 
 enum ViewerFailure: LocalizedError {
