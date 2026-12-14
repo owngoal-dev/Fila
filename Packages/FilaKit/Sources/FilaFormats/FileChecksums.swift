@@ -2,7 +2,6 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// One bounded pass over a borrowed regular-file descriptor. The caller closes it.
 public struct FileChecksums: Sendable {
     public let md5: String
     public let sha1: String
@@ -12,9 +11,7 @@ public struct FileChecksums: Sendable {
         var original = stat()
         guard fstat(descriptor, &original) == 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
         guard original.st_mode & S_IFMT == S_IFREG, original.st_size >= 0 else { throw POSIXError(.EINVAL) }
-        var md5 = Insecure.MD5()
-        var sha1 = Insecure.SHA1()
-        var sha256 = SHA256()
+        var md5 = Insecure.MD5(), sha1 = Insecure.SHA1(), sha256 = SHA256()
         var buffer = [UInt8](repeating: 0, count: 256 * 1024)
         var offset: off_t = 0
         while offset < original.st_size {
@@ -22,9 +19,7 @@ public struct FileChecksums: Sendable {
             let wanted = Int(min(off_t(buffer.count), original.st_size - offset))
             let count = buffer.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, wanted, offset) }
             if count < 0 {
-                if errno == EINTR {
-                    continue
-                }
+                if errno == EINTR { continue }
                 throw POSIXError(.init(rawValue: errno) ?? .EIO)
             }
             guard count > 0 else { throw POSIXError(.EBUSY) }
@@ -44,9 +39,7 @@ public struct FileChecksums: Sendable {
               current.st_mtimespec.tv_nsec == original.st_mtimespec.tv_nsec,
               current.st_ctimespec.tv_sec == original.st_ctimespec.tv_sec,
               current.st_ctimespec.tv_nsec == original.st_ctimespec.tv_nsec else { throw POSIXError(.EBUSY) }
-        func hex(_ digest: some Digest) -> String {
-            digest.map { String(format: "%02x", $0) }.joined()
-        }
+        func hex(_ digest: some Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
         return Self(md5: hex(md5.finalize()), sha1: hex(sha1.finalize()), sha256: hex(sha256.finalize()))
     }
 }

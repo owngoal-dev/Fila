@@ -1,13 +1,9 @@
+@testable import FilaFormats
+import FilaProtocol
 import Foundation
 
-/// Every test here runs against a real directory and real descriptors.
-///
-/// That is the point: these readers exist to work on a descriptor the daemon
-/// opened, they are built on `pread` and `pwrite`, and a fake in front of them
-/// would prove nothing about the one thing that can go wrong.
 func withScratch(_ body: (URL) throws -> Void) throws {
-    let directory = URL(fileURLWithPath: NSTemporaryDirectory())
-        .appendingPathComponent("fila-formats-\(UUID().uuidString)")
+    let directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("fila-formats-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     try body(directory)
@@ -30,8 +26,6 @@ func openForWriting(_ url: URL) throws -> Int32 {
     return descriptor
 }
 
-/// Runs `body` with a descriptor on `url` and closes it afterwards, which is
-/// what keeps a failing expectation from leaking one into the next test.
 @discardableResult
 func withDescriptor<Result>(reading url: URL, _ body: (Int32) throws -> Result) throws -> Result {
     let descriptor = try openForReading(url)
@@ -46,7 +40,32 @@ func withDescriptor<Result>(writing url: URL, _ body: (Int32) throws -> Result) 
     return try body(descriptor)
 }
 
-/// Compressible but not trivially so, and long enough to cross several chunks.
+func writeArchive(
+    _ url: URL,
+    format: ArchiveFormat = .zip,
+    zipCompression: ZipCompression = .balanced,
+    encryption: ZipEncryption = .aes256,
+    password: String? = nil,
+    _ body: (ArchiveWriter) throws -> Void,
+) throws {
+    try withDescriptor(writing: url) { descriptor in
+        let writer = try ArchiveWriter(
+            descriptor: descriptor, format: format, zipCompression: zipCompression, encryption: encryption, password: password,
+        )
+        try body(writer)
+        try writer.finish()
+    }
+}
+
+@discardableResult
+func readArchive<Result>(_ url: URL, name: String? = nil, password: String? = nil, _ body: (ArchiveReader) throws -> Result) throws -> Result {
+    try withDescriptor(reading: url) { try body(try ArchiveReader(descriptor: $0, name: name, password: password)) }
+}
+
+func listArchive(_ url: URL) throws -> [ArchiveEntry] {
+    try withDescriptor(reading: url) { try ArchiveReader.list(descriptor: $0) }
+}
+
 func samplePayload(byteCount: Int) -> Data {
     Data((0 ..< byteCount).map { UInt8(($0 &* 7 &+ $0 / 251) % 199) })
 }

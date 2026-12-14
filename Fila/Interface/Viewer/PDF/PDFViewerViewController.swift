@@ -1,15 +1,11 @@
 import FilaBackendUI
+import FilaFormats
 import FilaProtocol
 import PDFKit
 import SnapKit
 import Then
 import UIKit
 
-/// PDFKit, over the bytes the descriptor gave us.
-///
-/// `PDFDocument(data:)` rather than `PDFDocument(url:)` for the same reason
-/// every other viewer here avoids a URL: the app is `mobile`, and a second open
-/// of the path would be the one the kernel refuses.
 final class PDFViewerViewController: TabContentViewController {
     private let file: DescriptorFile
     private let pdfView = PDFView()
@@ -22,14 +18,11 @@ final class PDFViewerViewController: TabContentViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-
         pdfView.do {
             $0.autoScales = true
             $0.displayMode = .singlePage
@@ -45,24 +38,19 @@ final class PDFViewerViewController: TabContentViewController {
         }
         view.addSubview(pdfView)
         view.addSubview(pageLabel)
-        pdfView.snp.makeConstraints { make in
-            make.leading.trailing.equalToSuperview()
-            make.top.equalTo(view.safeAreaLayoutGuide)
-            make.bottom.equalTo(pageLabel.snp.top).offset(-FilaUI.Spacing.small)
+        pdfView.snp.makeConstraints {
+            $0.leading.trailing.equalToSuperview()
+            $0.top.equalTo(view.safeAreaLayoutGuide)
+            $0.bottom.equalTo(pageLabel.snp.top).offset(-FilaUI.Spacing.small)
         }
-        pageLabel.snp.makeConstraints { make in
-            make.leading.trailing.equalTo(view.layoutMarginsGuide)
-            make.bottom.equalTo(view.safeAreaLayoutGuide).offset(-FilaUI.Spacing.small)
+        pageLabel.snp.makeConstraints {
+            $0.leading.trailing.equalTo(view.layoutMarginsGuide)
+            $0.bottom.equalTo(view.safeAreaLayoutGuide).offset(-FilaUI.Spacing.small)
         }
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(updatePage),
-            name: .PDFViewPageChanged,
-            object: pdfView,
-        )
+        NotificationCenter.default.addObserver(self, selector: #selector(updatePage), name: .PDFViewPageChanged, object: pdfView)
 
         do {
-            let data = try file.readAll(limit: ViewerLimits.inMemoryDocumentByteCount)
+            let data = try file.readAll(limit: PreviewLimits.fileByteCount)
             guard let document = PDFDocument(data: data) else {
                 throw ViewerFailure.unsupportedContent(
                     String(localized: "Unable to open this PDF. Open it as Hex to see its contents."),
@@ -75,17 +63,7 @@ final class PDFViewerViewController: TabContentViewController {
             updatePage()
         } catch {
             pdfView.isHidden = true
-            let label = UILabel().then {
-                $0.text = FailureMessage.text(for: error)
-                $0.numberOfLines = 0
-                $0.textAlignment = .center
-                $0.textColor = .secondaryLabel
-            }
-            view.addSubview(label)
-            label.snp.makeConstraints { make in
-                make.centerY.equalToSuperview()
-                make.leading.trailing.equalTo(view.readableContentGuide)
-            }
+            showCenteredFailure(error)
         }
     }
 

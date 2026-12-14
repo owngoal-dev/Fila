@@ -2,12 +2,6 @@ import FilaCore
 import Then
 import UIKit
 
-/// One song: its artwork and the fields the library lets Fila edit, plus
-/// export into the file tree and deletion from the library.
-///
-/// Export stages the library's own file through the shell, renames it to
-/// the title and publishes it as a copy job, so a song lands in the
-/// browser as a task and never as a raw path.
 final class MusicTrackViewController: TabContentTableViewController, TabContentDecorationSource {
     private let track: MusicLibraryTrack
     private let root: PathBarView.Crumb
@@ -15,13 +9,8 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
     private var details: MusicLibraryEditor.Details?
     private var isSaving = false
     private var load: Task<Void, Never>?
+    private var bundle: Bundle { MusicLibraryBackend.bundle }
 
-    private var bundle: Bundle {
-        MusicLibraryBackend.bundle
-    }
-
-    /// `root` is the library's own crumb; this screen draws it first and
-    /// pops back to the library from it.
     init(track: MusicLibraryTrack, root: PathBarView.Crumb, delete: @escaping (MusicTrackViewController) -> Void) {
         self.delete = delete
         self.track = track
@@ -30,19 +19,12 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
         title = track.title.isEmpty ? String(localized: "Song Details", bundle: bundle) : track.title
         trailingNavigationItems = [Self.actionsItem(menu: UIMenu(children: [
             UIMenu(options: .displayInline, children: [
-                UIAction(
-                    title: String(localized: "Export", bundle: bundle),
-                    image: UIImage(systemName: "square.and.arrow.up"),
-                ) { [weak self] _ in
+                UIAction(title: String(localized: "Export", bundle: bundle), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
                     self?.exportMusic()
                 },
             ]),
             UIMenu(options: .displayInline, children: [
-                UIAction(
-                    title: String(localized: "Delete from Library", bundle: bundle),
-                    image: UIImage(systemName: "trash"),
-                    attributes: .destructive,
-                ) { [weak self] _ in
+                UIAction(title: String(localized: "Delete from Library", bundle: bundle), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
                     guard let self, !isSaving else { return }
                     delete(self)
                 },
@@ -51,26 +33,20 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
         ]))]
     }
 
-    // MARK: - Decoration
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
 
-    /// The library, then this song under its current title.
+    deinit { load?.cancel() }
+
     func decorationCrumbs(for _: TabContentViewController) -> [PathBarView.Crumb] {
         [root, PathBarView.Crumb(title: title ?? "", target: track.id.description, icon: MusicArtworkView.placeholder)]
     }
 
-    /// The only earlier crumb is the library.
     func tabContent(_: TabContentViewController, didSelectDecorationCrumb _: PathBarView.Crumb) {
         guard let navigation = navigationController,
               let list = navigation.viewControllers.last(where: { $0 is MusicLibraryViewController }) else { return }
         navigation.popToViewController(list, animated: true)
     }
-
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
-
-    deinit { load?.cancel() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -80,7 +56,13 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
         tableView.estimatedRowHeight = 52
     }
 
-    // MARK: - Export
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard !isSaving else { return }
+        reload()
+    }
+
+    // MARK: - Actions
 
     private func exportMusic() {
         guard !isSaving, let shell = BackendScreens.shell else { return }
@@ -88,11 +70,8 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
             do {
                 let path = try await MusicLibraryEditor.shared.exportPath(id: track.id)
                 guard viewIfLoaded?.window != nil else { return }
-                let title = details?.values[.title] ?? track.title
-                let name = MusicLibraryEditor.exportName(title: title, sourcePath: path)
-                let picker = shell.saveDestinationPicker(fileName: name) { [weak self] target in
-                    self?.exportMusic(from: path, to: target)
-                }
+                let name = MusicLibraryEditor.exportName(title: details?.values[.title] ?? track.title, sourcePath: path)
+                let picker = shell.saveDestinationPicker(fileName: name) { [weak self] in self?.exportMusic(from: path, to: $0) }
                 shell.presentSheet(picker, from: self)
             } catch {
                 shell.alert(title: String(localized: "Unable to Export", bundle: bundle), message: error.localizedDescription)
@@ -101,34 +80,53 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
     }
 
     private func exportMusic(from path: String, to target: URL) {
+        runMutation(
+            title: String(localized: "Exporting…", bundle: bundle),
+            message: String(localized: "Keep Fila open until the export finishes.", bundle: bundle),
+            errorTitle: String(localized: "Unable to Export", bundle: bundle),
+            useFailureText: true,
+        ) { shell in
+            let staged = try await shell.stage(path)
+            let workspace = staged.deletingLastPathComponent()
+            defer { try? FileManager.default.removeItem(at: workspace) }
+            let named = workspace.appendingPathComponent(target.lastPathComponent)
+            if named != staged { try FileManager.default.moveItem(at: staged, to: named) }
+            try await shell.copy(named, into: target.deletingLastPathComponent().path, subtitle: target.path)
+        }
+    }
+
+    private func save(_ field: MusicLibraryEditor.Field, original: String, value: String) {
+        load?.cancel()
+        runMutation(
+            title: String(localized: "Saving…", bundle: bundle),
+            message: String(localized: "Keep Fila open until the library update finishes.", bundle: bundle),
+            errorTitle: String(localized: "Unable to Save", bundle: bundle),
+        ) { [self] _ in
+            applyDetails(try await MusicLibraryEditor.shared.save(id: track.id, field: field, original: original, value: value))
+        }
+    }
+
+    private func runMutation(
+        title: String,
+        message: String,
+        errorTitle: String,
+        useFailureText: Bool = false,
+        operation: @escaping @MainActor (any BackendShell) async throws -> Void,
+    ) {
         guard !isSaving, let shell = BackendScreens.shell else { return }
         isSaving = true
         navigationItem.rightBarButtonItem?.isEnabled = false
         Task { [self] in
             var failure: Error?
             do {
-                // Resolved here, against this framework's catalogue: the app
-                // would look a key up in its own bundle, where these do not live.
-                try await shell.withProgress(
-                    title: String(localized: "Exporting…", bundle: bundle),
-                    message: String(localized: "Keep Fila open until the export finishes.", bundle: bundle),
-                    cancellable: false,
-                    from: self,
-                ) { _ in
-                    let staged = try await shell.stage(path)
-                    let workspace = staged.deletingLastPathComponent()
-                    defer { try? FileManager.default.removeItem(at: workspace) }
-                    let named = workspace.appendingPathComponent(target.lastPathComponent)
-                    if named != staged {
-                        try FileManager.default.moveItem(at: staged, to: named)
-                    }
-                    try await shell.copy(named, into: target.deletingLastPathComponent().path, subtitle: target.path)
+                try await shell.withProgress(title: title, message: message, cancellable: false, from: self) { _ in
+                    try await operation(shell)
                 }
             } catch { failure = error }
             isSaving = false
             navigationItem.rightBarButtonItem?.isEnabled = true
             if let failure {
-                shell.alert(title: String(localized: "Unable to Export", bundle: bundle), message: shell.failureText(for: failure))
+                shell.alert(title: errorTitle, message: useFailureText ? shell.failureText(for: failure) : failure.localizedDescription)
             } else {
                 shell.toast(String(localized: "Saved", bundle: bundle))
             }
@@ -137,27 +135,17 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
 
     // MARK: - Details
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        guard !isSaving else { return }
-        reload()
-    }
-
     private func reload() {
         load?.cancel()
         load = Task { [weak self, track] in
             do {
                 let result = try await MusicLibraryEditor.shared.details(id: track.id)
-                guard let self, !Task.isCancelled else { return }
-                guard details?.values != result.values || details?.editableFields != result.editableFields else { return }
+                guard let self, !Task.isCancelled,
+                      details?.values != result.values || details?.editableFields != result.editableFields else { return }
                 applyDetails(result)
             } catch {
-                guard let self, !Task.isCancelled else { return }
-                guard details == nil else { return }
-                BackendScreens.shell?.alert(
-                    title: String(localized: "Unable to Load Song", bundle: bundle),
-                    message: error.localizedDescription,
-                )
+                guard let self, !Task.isCancelled, details == nil else { return }
+                BackendScreens.shell?.alert(title: String(localized: "Unable to Load Song", bundle: bundle), message: error.localizedDescription)
             }
         }
     }
@@ -167,26 +155,19 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
         let savedTitle = result.values[.title] ?? ""
         title = savedTitle.isEmpty ? String(localized: "Song Details", bundle: bundle) : savedTitle
         reloadDecoration()
-        let preview = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) as? MusicTrackPreviewCell
-        preview?.show(track, details: result)
+        (tableView.cellForRow(at: IndexPath(row: 0, section: 0)) as? MusicTrackPreviewCell)?.show(track, details: result)
         tableView.reloadSections(IndexSet(integer: 1), with: .none)
         tableView.layoutIfNeeded()
     }
 
-    override func numberOfSections(in _: UITableView) -> Int {
-        2
-    }
+    override func numberOfSections(in _: UITableView) -> Int { 2 }
 
     override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
-        if section == 0 {
-            return 1
-        }
-        return details == nil ? 0 : MusicLibraryEditor.Field.allCases.count
+        section == 0 ? 1 : (details == nil ? 0 : MusicLibraryEditor.Field.allCases.count)
     }
 
     func tableView(_: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard section == 1, details != nil else { return nil }
-        return String(localized: "Some details can be edited.", bundle: bundle)
+        section == 1 && details != nil ? String(localized: "Some details can be edited.", bundle: bundle) : nil
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -225,34 +206,6 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
             save(field, original: original, value: value)
         }
         present(alert, animated: true)
-    }
-
-    private func save(_ field: MusicLibraryEditor.Field, original: String, value: String) {
-        guard !isSaving, let shell = BackendScreens.shell else { return }
-        load?.cancel()
-        isSaving = true
-        navigationItem.rightBarButtonItem?.isEnabled = false
-        Task { [self] in
-            var failure: Error?
-            do {
-                let result = try await shell.withProgress(
-                    title: String(localized: "Saving…", bundle: bundle),
-                    message: String(localized: "Keep Fila open until the library update finishes.", bundle: bundle),
-                    cancellable: false,
-                    from: self,
-                ) { [track] _ in
-                    try await MusicLibraryEditor.shared.save(id: track.id, field: field, original: original, value: value)
-                }
-                applyDetails(result)
-            } catch { failure = error }
-            isSaving = false
-            navigationItem.rightBarButtonItem?.isEnabled = true
-            if let failure {
-                shell.alert(title: String(localized: "Unable to Save", bundle: bundle), message: failure.localizedDescription)
-            } else {
-                shell.toast(String(localized: "Saved", bundle: bundle))
-            }
-        }
     }
 
     private func fieldTitle(_ field: MusicLibraryEditor.Field) -> String {

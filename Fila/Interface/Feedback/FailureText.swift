@@ -1,12 +1,6 @@
 import FilaProtocol
 import Foundation
 
-/// A `FilaFailure` in words, for the surfaces that are not an alert.
-///
-/// Deliberately the same sentences `UIViewController.report(_:)` puts in its
-/// alert, so that the toast, the transfers row and the alert do not each
-/// describe the same errno differently. Those private helpers collapse into
-/// this one when the last alert goes.
 enum FailureText {
     static func title(for failure: FilaFailure) -> String {
         switch failure.code {
@@ -19,9 +13,6 @@ enum FailureText {
         }
     }
 
-    /// Why it failed, with the `strerror(3)` behind it rather than the number.
-    /// On a jailbroken filesystem "Operation not permitted" as root almost
-    /// always means an immutable flag, and that is only readable as words.
     static func summary(for failure: FilaFailure) -> String {
         var parts: [String] = []
         switch failure.code {
@@ -30,25 +21,15 @@ enum FailureText {
         case .notPermitted:
             parts.append(String(localized: "Fila does not have permission to do this."))
         case .notFound:
-            // ENOTDIR shares the code with ENOENT so clients treat the two
-            // alike, but the item it names may well exist — as a file where
-            // a folder was asked for, as by *Go to Path* naming a file.
             parts.append(failure.systemError == ENOTDIR
                 ? String(localized: "Part of this path is a file, not a folder.")
                 : String(localized: "This item no longer exists."))
         case .wrongPassword:
-            parts.append(String(
-                localized: "The archive password is missing or incorrect. Enter the password and try again.",
-            ))
-        default:
-            break
+            parts.append(String(localized: "The archive password is missing or incorrect. Enter the password and try again."))
+        default: break
         }
-        if let reason = failure.systemErrorDescription {
-            parts.append(reason)
-        }
-        if parts.isEmpty {
-            parts.append(title(for: failure))
-        }
+        if let reason = failure.systemErrorDescription { parts.append(reason) }
+        if parts.isEmpty { parts.append(title(for: failure)) }
         return parts.joined(separator: " · ")
     }
 }

@@ -27,8 +27,7 @@ const en = {
   done: (n: number) => `${n} completed.`,
   invalid: 'Enter a name that does not contain “/” and is not “.” or “..”.',
   deleteTitle: 'Delete Permanently?',
-  deleteWarning:
-    'This permanently deletes everything listed below, including folder contents. This cannot be undone.',
+  deleteWarning: 'This permanently deletes everything listed below, including folder contents. This cannot be undone.',
   uploadName: 'Choose Another Name',
   exists: 'An item with this name already exists. Choose a different name, or cancel to skip this file.',
   network: 'The connection was interrupted. Refresh to see the result before trying again.',
@@ -107,7 +106,6 @@ const zh: Words = {
 
 export const lang: 'en' | 'zh' = navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 const words = lang === 'zh' ? zh : en;
-
 type Args<K extends keyof Words> = Words[K] extends (...a: infer A) => string ? A : [];
 
 export function t<K extends keyof Words>(key: K, ...args: Args<K>): string {
@@ -119,16 +117,11 @@ export function bytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const units = ['KB', 'MB', 'GB', 'TB'];
   let i = -1;
-  do {
-    n /= 1024;
-    i++;
-  } while (n >= 1024 && i < units.length - 1);
+  do { n /= 1024; i++; } while (n >= 1024 && i < units.length - 1);
   return `${new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(n)} ${units[i]}`;
 }
 
 export function date(value: string): string {
   const d = new Date(value);
-  return Number.isNaN(d.getTime())
-    ? '—'
-    : new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(d);
+  return Number.isNaN(d.getTime()) ? '—' : new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(d);
 }

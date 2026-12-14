@@ -1,14 +1,6 @@
 import AlertController
 import UIKit
 
-/// A card whose answer is awaited. An action answers with `reply`, which
-/// disposes the card first; a card that goes without one — its tab closed,
-/// a tap around it — answers `whenGone`, so the caller is never left
-/// waiting.
-///
-/// The answer rides on the card, not on its actions: the package's action
-/// context keeps itself, and whatever its actions hold, alive until an
-/// action disposes it.
 @MainActor
 enum CardQuestion {
     private static var key = 0
@@ -21,8 +13,7 @@ enum CardQuestion {
         await withCheckedContinuation { continuation in
             let answer = Answer(continuation, whenGone: whenGone)
             let alert = card { [weak answer] context, value in
-                // Held by the dismissal from here, so the card leaving does
-                // not answer first.
+                // Retain answer across dismissal so deinit does not resume first.
                 let answer = answer
                 context.dispose { answer?.resume(value) }
             }
@@ -45,8 +36,6 @@ enum CardQuestion {
             continuation = nil
         }
 
-        deinit {
-            continuation?.resume(returning: whenGone)
-        }
+        deinit { continuation?.resume(returning: whenGone) }
     }
 }

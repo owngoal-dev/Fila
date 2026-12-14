@@ -4,24 +4,7 @@
     import Then
     import UIKit
 
-    /// A directory on a remote file backend, over the neutral file contract.
-    ///
-    /// What the local browser is to `LocalFileAccess`, this is to
-    /// `FileService`: one listing owner on the shared list base, pulled one
-    /// batch at a time, refreshed on the backend's invalidation hints, with the
-    /// backend's bookmarks and history. A file opens as a snapshot — a bounded
-    /// download into an app-owned workspace, shown by the app's own viewer and
-    /// removed when the viewer lets go — and can be saved into the local
-    /// filesystem through the app's operation centre. The server is written only
-    /// through the shell: Paste and a drop go to the app's operation centre.
-    ///
-    /// Not protocol-specific: the backend is `any FileBackend` and every request
-    /// is one the contract names. An SMB share and an FTP root would share this
-    /// screen unchanged.
     public final class FileServiceBrowserViewController: BackendListViewController<FileEntry>, TabContentDecorationSource {
-        /// A snapshot larger than this is not downloaded for a look: the
-        /// workspace is on the device's own storage and a preview is not a
-        /// transfer the user asked to keep.
         public static let previewSizeLimit: Int64 = 512 * 1024 * 1024
 
         public let backend: any FileBackend
@@ -29,19 +12,30 @@
         private var visitRecorded = false
         private var truncationReported = false
         private var snapshotTask: Task<Void, Never>?
+        private var favoritesSnapshot: Set<ServicePath> = []
+        private var sidebarTask: Task<Void, Never>?
+
         private let cell = UICollectionView.CellRegistration<BackendRowCell, FileEntry> { cell, _, entry in
-            // No fallback: a file is never drawn as a glyph, and the shell that
-            // owns the artwork always exists in the app.
             let icon = BackendScreens.shell?.fileIcon(named: entry.name, isDirectory: entry.entersDirectory)
             cell.configure(name: entry.name, detail: FileServiceBrowserViewController.detail(for: entry), image: icon)
             cell.accessories = entry.entersDirectory ? [.disclosureIndicator()] : []
             cell.contentView.alpha = entry.isHidden ? 0.55 : 1
         }
 
-        /// The package's own catalogue: this target is compiled into
-        /// FilaCore, whose bundle has no strings of its own.
-        private var bundle: Bundle {
-            .module
+        private var bundle: Bundle { .module }
+        private var isFavorite: Bool { favoritesSnapshot.contains(path) }
+        private var barItems: [UIBarButtonItem] { [actionsItem] + (BackendScreens.shell?.clipboard == nil ? [] : [clipboardItem]) }
+
+        private lazy var clipboardItem = makeClipboardItem { [weak self] mode in
+            guard let self else { return }
+            BackendScreens.shell?.paste(into: FileLocation(backend: backend.id, path: path), mode: mode, from: self)
+        }
+
+        private lazy var actionsItem = UIBarButtonItem(
+            image: UIImage(systemName: "ellipsis"),
+            menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.actionElements() ?? []) }]),
+        ).then {
+            $0.accessibilityLabel = String(localized: "Actions", bundle: bundle)
         }
 
         public init(backend: any FileBackend, path: ServicePath) {
@@ -53,79 +47,37 @@
             NotificationCenter.default.addObserver(self, selector: #selector(clipboardChanged), name: .filaClipboardChanged, object: nil)
         }
 
-        /// The ellipsis, and the clipboard beside it while something is held.
-        private var barItems: [UIBarButtonItem] {
-            [actionsItem] + (BackendScreens.shell?.clipboard == nil ? [] : [clipboardItem])
-        }
+        deinit { snapshotTask?.cancel() }
 
-        @objc private func clipboardChanged() {
-            trailingNavigationItems = barItems
-        }
-
-        /// Paste lands here through the app's operation centre: the items may be
-        /// local files or another share's, and the transfer decides how they travel.
-        private lazy var clipboardItem = makeClipboardItem { [weak self] mode in
-            guard let self else { return }
-            BackendScreens.shell?.paste(into: FileLocation(backend: backend.id, path: path), mode: mode, from: self)
-        }
+        @objc private func clipboardChanged() { trailingNavigationItems = barItems }
 
         // MARK: - Decoration
 
-        /// The share, then every folder down to this one. The share wears the
-        /// picture its sidebar row has; the folders wear the folder icon.
         public func decorationCrumbs(for _: TabContentViewController) -> [PathBarView.Crumb] {
             let shell = BackendScreens.shell
-            var crumbs = [PathBarView.Crumb(
-                title: backend.root.displayName,
-                target: ServicePath.root.description,
-                icon: shell?.rootArtwork(for: backend.root),
-            )]
+            var crumbs = [PathBarView.Crumb(title: backend.root.displayName, target: ServicePath.root.description, icon: shell?.rootArtwork(for: backend.root))]
             var prefix = ServicePath.root
             for component in path.components {
                 guard let next = try? prefix.appending(component) else { break }
                 prefix = next
-                crumbs.append(PathBarView.Crumb(
-                    title: component,
-                    target: prefix.description,
-                    icon: shell?.fileIcon(named: component, isDirectory: true),
-                ))
+                crumbs.append(PathBarView.Crumb(title: component, target: prefix.description, icon: shell?.fileIcon(named: component, isDirectory: true)))
             }
             return crumbs
         }
 
-        /// A tapped crumb: back to that folder's screen when it is on this
-        /// stack, which it is after a descent; otherwise, after a jump into a
-        /// deep folder from the sidebar, forward into a screen for it.
         public func tabContent(_: TabContentViewController, didSelectDecorationCrumb crumb: PathBarView.Crumb) {
             guard let ancestor = try? ServicePath(crumb.target), let navigation = navigationController else { return }
-            let existing = navigation.viewControllers.last { controller in
-                guard let browser = controller as? FileServiceBrowserViewController else { return false }
-                return browser.backend.id == backend.id && browser.path == ancestor
-            }
-            if let existing {
+            if let existing = navigation.viewControllers.last(where: { ($0 as? FileServiceBrowserViewController).map { $0.backend.id == backend.id && $0.path == ancestor } == true }) {
                 navigation.popToViewController(existing, animated: true)
             } else {
                 navigation.pushViewController(FileServiceBrowserViewController(backend: backend, path: ancestor), animated: true)
             }
         }
 
-        deinit {
-            snapshotTask?.cancel()
-        }
-
-        private lazy var actionsItem = UIBarButtonItem(
-            image: UIImage(systemName: "ellipsis"),
-            menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] done in done(self?.actionElements() ?? []) }]),
-        ).then {
-            $0.accessibilityLabel = String(localized: "Actions", bundle: bundle)
-        }
-
         private func actionElements() -> [UIMenuElement] {
             let favorite = isFavorite
             let toggle = UIAction(
-                title: favorite
-                    ? String(localized: "Remove from Favorites", bundle: bundle)
-                    : String(localized: "Add to Favorites", bundle: bundle),
+                title: favorite ? String(localized: "Remove from Favorites", bundle: bundle) : String(localized: "Add to Favorites", bundle: bundle),
                 image: UIImage(systemName: favorite ? "star.slash" : "star"),
             ) { [weak self] _ in
                 guard let self else { return }
@@ -138,10 +90,7 @@
                     )
                 }
             }
-            let refresh = UIAction(
-                title: String(localized: "Refresh", bundle: bundle),
-                image: UIImage(systemName: "arrow.clockwise"),
-            ) { [weak self] _ in
+            let refresh = UIAction(title: String(localized: "Refresh", bundle: bundle), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
                 self?.reload()
             }
             return [
@@ -149,15 +98,6 @@
                 UIMenu(options: .displayInline, children: [refresh]),
                 settingsMenuElement,
             ]
-        }
-
-        /// The backend's sidebar contribution is its authority on favourites;
-        /// this is its latest snapshot, not a second store.
-        private var favoritesSnapshot: Set<ServicePath> = []
-        private var sidebarTask: Task<Void, Never>?
-
-        private var isFavorite: Bool {
-            favoritesSnapshot.contains(path)
         }
 
         override public func viewDidLoad() {
@@ -182,10 +122,7 @@
         }
 
         override public func load() -> AsyncThrowingStream<[FileEntry], Error> {
-            let backend = backend
-            let path = path
-            // Nothing of the screen is captured: a listing in flight after a
-            // pop must not keep it alive while its cursor is torn down.
+            let backend = backend, path = path
             return AsyncThrowingStream { continuation in
                 let task = Task {
                     do {
@@ -204,21 +141,13 @@
         }
 
         override public func changes() async throws -> AsyncThrowingStream<Void, Error>? {
-            let service = try await backend.fileService()
-            return try await service.changes(in: path)
+            try await backend.fileService().changes(in: path)
         }
 
         override public func arrange(_ items: [FileEntry]) -> [FileEntry] {
-            // Deduplicated by name, the first arrival kept: a server pages a
-            // directory that is live — or answers however it likes — and one
-            // entry arriving twice would put two rows with the same identity
-            // into the snapshot, which is a crash rather than a glitch.
             var seen = Set<String>()
             return items.filter { seen.insert($0.name).inserted }.sorted { a, b in
-                if a.entersDirectory != b.entersDirectory {
-                    return a.entersDirectory
-                }
-                return a.name.localizedStandardCompare(b.name) == .orderedAscending
+                a.entersDirectory != b.entersDirectory ? a.entersDirectory : a.name.localizedStandardCompare(b.name) == .orderedAscending
             }
         }
 
@@ -242,9 +171,7 @@
             )
         }
 
-        override public func statusAction() {
-            reload()
-        }
+        override public func statusAction() { reload() }
 
         override public func loadDidFail(_ error: Error, hadRows: Bool) {
             guard hadRows else { return }
@@ -271,9 +198,7 @@
         private func open(_ entry: FileEntry) {
             guard let child = try? path.appending(entry.name) else { return }
             if entry.entersDirectory {
-                navigationController?.pushViewController(
-                    FileServiceBrowserViewController(backend: backend, path: child), animated: true,
-                )
+                navigationController?.pushViewController(FileServiceBrowserViewController(backend: backend, path: child), animated: true)
             } else {
                 snapshot(entry, at: child, forPreview: true) { [weak self] file, release in
                     guard let self else { release(); return }
@@ -282,15 +207,6 @@
             }
         }
 
-        /// Downloads `entry` into a fresh workspace, behind the delayed progress
-        /// card, and hands the file over with the closure that removes the
-        /// workspace. A failed or cancelled download removes it itself and
-        /// says why, except a cancellation, which is silent.
-        ///
-        /// The file is written as `name`, the entry's own unless a save chose
-        /// another. Only a preview is held to `previewSizeLimit`: a save is a
-        /// transfer the user asked to keep, and the limit's card sends them to
-        /// it.
         private func snapshot(
             _ entry: FileEntry,
             at child: ServicePath,
@@ -311,7 +227,7 @@
             }
             snapshotTask?.cancel()
             let backend = backend
-            let task = Task { @MainActor [weak self] in
+            snapshotTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 var workspace: URL?
                 do {
@@ -330,37 +246,24 @@
                         try await service.copyContents(of: child, to: descriptor) { progress in
                             Task { @MainActor in
                                 guard let expected = progress.expected, expected > 0 else { return }
-                                update(String(
-                                    localized: "\(Self.format(progress.completed)) of \(Self.format(expected))", bundle: self.bundle,
-                                ))
+                                update(String(localized: "\(Self.format(progress.completed)) of \(Self.format(expected))", bundle: self.bundle))
                             }
                         }
                     }
                     try Task.checkCancellation()
                     use(target) { try? FileManager.default.removeItem(at: directory) }
                 } catch {
-                    if let workspace {
-                        try? FileManager.default.removeItem(at: workspace)
-                    }
+                    if let workspace { try? FileManager.default.removeItem(at: workspace) }
                     guard !(error is CancellationError), !Task.isCancelled else { return }
-                    shell.alert(
-                        title: String(localized: "Could Not Download", bundle: bundle),
-                        message: shell.failureText(for: error),
-                    )
+                    shell.alert(title: String(localized: "Could Not Download", bundle: bundle), message: shell.failureText(for: error))
                 }
             }
-            snapshotTask = task
         }
 
-        /// Saves `entry` into the local filesystem: a snapshot under the name
-        /// the picker chose, then the app's own copy job into the chosen
-        /// folder, then the workspace goes.
         private func save(_ entry: FileEntry) {
             guard let child = try? path.appending(entry.name), let shell = BackendScreens.shell else { return }
             let picker = shell.saveDestinationPicker(fileName: entry.name) { [weak self] destination in
                 guard let self else { return }
-                // The picker's name field and a tapped file both name the
-                // target; the copy job keeps the name the snapshot has.
                 let chosen = destination.lastPathComponent
                 let name = chosen.isEmpty || chosen == "." || chosen == ".." ? entry.name : chosen
                 snapshot(entry, at: child, named: name, forPreview: false) { file, release in
@@ -370,10 +273,7 @@
                             try await shell.copy(file, into: destination.deletingLastPathComponent().path, subtitle: name)
                             shell.toast(String(localized: "Saved “\(name)”", bundle: self.bundle))
                         } catch {
-                            shell.alert(
-                                title: String(localized: "Could Not Save", bundle: self.bundle),
-                                message: shell.failureText(for: error),
-                            )
+                            shell.alert(title: String(localized: "Could Not Save", bundle: self.bundle), message: shell.failureText(for: error))
                         }
                     }
                 }
@@ -395,16 +295,10 @@
             }
         }
 
-        // MARK: - Wording
-
         static func detail(for entry: FileEntry) -> String? {
             var pieces: [String] = []
-            if let size = entry.size, !entry.entersDirectory {
-                pieces.append(format(size))
-            }
-            if let modified = entry.modified {
-                pieces.append(modified.formatted(date: .abbreviated, time: .shortened))
-            }
+            if let size = entry.size, !entry.entersDirectory { pieces.append(format(size)) }
+            if let modified = entry.modified { pieces.append(modified.formatted(date: .abbreviated, time: .shortened)) }
             return pieces.isEmpty ? nil : pieces.joined(separator: " · ")
         }
 
@@ -421,9 +315,7 @@
         }
 
         public func collectionView(
-            _: UICollectionView,
-            contextMenuConfigurationForItemAt indexPath: IndexPath,
-            point _: CGPoint,
+            _: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point _: CGPoint,
         ) -> UIContextMenuConfiguration? {
             guard let entry = dataSource.itemIdentifier(for: indexPath) else { return nil }
             holdsReloads = true
@@ -434,38 +326,29 @@
                     let child = try? path.appending(entry.name)
                     let favorite = child.map { self.favoritesSnapshot.contains($0) } ?? false
                     children.append(UIAction(
-                        title: favorite
-                            ? String(localized: "Remove from Favorites", bundle: bundle)
-                            : String(localized: "Add to Favorites", bundle: bundle),
+                        title: favorite ? String(localized: "Remove from Favorites", bundle: bundle) : String(localized: "Add to Favorites", bundle: bundle),
                         image: UIImage(systemName: favorite ? "star.slash" : "star"),
                     ) { [weak self] _ in
                         guard let self, let child else { return }
                         try? backend.setFavorite(child, included: !favorite)
                     })
                 } else {
-                    children.append(UIAction(
-                        title: String(localized: "Preview", bundle: bundle),
-                        image: UIImage(systemName: "eye"),
-                    ) { [weak self] _ in self?.open(entry) })
-                    children.append(UIAction(
-                        title: String(localized: "Save to Fila…", bundle: bundle),
-                        image: UIImage(systemName: "square.and.arrow.down"),
-                    ) { [weak self] _ in self?.save(entry) })
+                    children.append(UIAction(title: String(localized: "Preview", bundle: bundle), image: UIImage(systemName: "eye")) { [weak self] _ in
+                        self?.open(entry)
+                    })
+                    children.append(UIAction(title: String(localized: "Save to Fila…", bundle: bundle), image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                        self?.save(entry)
+                    })
                 }
-                // Copy and Move put the entry's location on the app's clipboard,
-                // to be pasted into any file backend; a link is not carried
-                // across backends and is not offered.
                 var transfer: [UIMenuElement] = []
                 if let child = try? path.appending(entry.name), entry.kind == .file || entry.kind == .directory {
                     let location = FileLocation(backend: backend.id, path: child)
-                    transfer.append(UIAction(
-                        title: String(localized: "Copy", bundle: bundle),
-                        image: UIImage(systemName: "doc.on.doc"),
-                    ) { _ in BackendScreens.shell?.takeToClipboard([location], cut: false) })
-                    transfer.append(UIAction(
-                        title: String(localized: "Move", bundle: bundle),
-                        image: UIImage(systemName: "scissors"),
-                    ) { _ in BackendScreens.shell?.takeToClipboard([location], cut: true) })
+                    transfer.append(UIAction(title: String(localized: "Copy", bundle: bundle), image: UIImage(systemName: "doc.on.doc")) { _ in
+                        BackendScreens.shell?.takeToClipboard([location], cut: false)
+                    })
+                    transfer.append(UIAction(title: String(localized: "Move", bundle: bundle), image: UIImage(systemName: "scissors")) { _ in
+                        BackendScreens.shell?.takeToClipboard([location], cut: true)
+                    })
                 }
                 return UIMenu(title: entry.name, children: [
                     UIMenu(options: .displayInline, children: children),
@@ -481,12 +364,6 @@
         }
     }
 
-    // MARK: - Drag and drop
-
-    /// A share's files and folders drag to any of Fila's screens — a local
-    /// folder downloads them, the music library imports them — and a drop here
-    /// uploads, all through the shell's one drop handling. A link is not carried
-    /// across backends, the same rule Copy and Move keep.
     extension FileServiceBrowserViewController: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
         public func collectionView(_: UICollectionView, itemsForBeginning _: UIDragSession, at indexPath: IndexPath) -> [UIDragItem] {
             guard let entry = dataSource.itemIdentifier(for: indexPath), entry.kind == .file || entry.kind == .directory,
@@ -505,7 +382,6 @@
             BackendScreens.shell?.drop(coordinator.items.map(\.dragItem), into: dropTarget(at: coordinator.destinationIndexPath), from: self)
         }
 
-        /// The folder under the pointer, or this one.
         private func dropTarget(at indexPath: IndexPath?) -> FileLocation {
             if let indexPath, let entry = dataSource.itemIdentifier(for: indexPath), entry.entersDirectory,
                let child = try? path.appending(entry.name)

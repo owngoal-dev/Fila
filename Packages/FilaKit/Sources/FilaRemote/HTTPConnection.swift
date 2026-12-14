@@ -2,15 +2,8 @@ import Foundation
 import NIOCore
 import NIOHTTP1
 
-enum HTTPFailure: Error {
-    case closed
-    case malformed
-    case tooLarge
-}
+enum HTTPFailure: Error { case closed, malformed, tooLarge }
 
-/// A single sequential DAV conversation over NIO's parsed HTTP messages.
-/// NIO owns HTTP framing and demand-driven socket reads/writes. Neither an
-/// upload nor a download is collected into a complete in-memory body.
 final class HTTPConnection {
     static let chunkByteCount = 256 * 1024
     static let maximumHeadByteCount = 64 * 1024
@@ -31,9 +24,7 @@ final class HTTPConnection {
         self.ioTimeout = ioTimeout
     }
 
-    func close() {
-        channel.close(promise: nil)
-    }
+    func close() { channel.close(promise: nil) }
 
     func readRequest() async throws -> HTTPRequest? {
         while let part = try await nextPart() {
@@ -46,13 +37,8 @@ final class HTTPConnection {
         return nil
     }
 
-    func drainBody(count: Int, into sink: (Data) throws -> Void) async throws {
-        try await drain(expectedCount: count, into: sink)
-    }
-
-    func drainChunkedBody(into sink: (Data) throws -> Void) async throws {
-        try await drain(expectedCount: nil, into: sink)
-    }
+    func drainBody(count: Int, into sink: (Data) throws -> Void) async throws { try await drain(expectedCount: count, into: sink) }
+    func drainChunkedBody(into sink: (Data) throws -> Void) async throws { try await drain(expectedCount: nil, into: sink) }
 
     private func drain(expectedCount: Int?, into sink: (Data) throws -> Void) async throws {
         var received = 0
@@ -61,14 +47,10 @@ final class HTTPConnection {
             case let .body(buffer):
                 guard buffer.readableBytes <= Int.max - received else { throw HTTPFailure.tooLarge }
                 received += buffer.readableBytes
-                if let expectedCount, received > expectedCount {
-                    throw HTTPFailure.malformed
-                }
+                if let expectedCount, received > expectedCount { throw HTTPFailure.malformed }
                 try sink(Data(buffer.readableBytesView))
             case .end:
-                if let expectedCount, received != expectedCount {
-                    throw HTTPFailure.closed
-                }
+                if let expectedCount, received != expectedCount { throw HTTPFailure.closed }
                 return
             case .head: throw HTTPFailure.malformed
             }
@@ -76,9 +58,6 @@ final class HTTPConnection {
         throw HTTPFailure.closed
     }
 
-    /// Await the transport's write promise, not merely enqueueing into an
-    /// AsyncChannel writer. This keeps one file chunk in flight and makes the
-    /// final response reach the socket before executeThenClose cancels it.
     func write(_ head: HTTPResponseHead) async throws {
         if head.status.code >= 200 {
             guard !responseStarted else { throw HTTPFailure.malformed }
@@ -106,13 +85,8 @@ final class HTTPConnection {
         try await withIOTimeout { try await self.channel.writeAndFlush(part).get() }
     }
 
-    /// Bound a stalled socket wait, but never a backend operation. A large
-    /// COPY may legitimately spend minutes in copyfile without network bytes.
-    /// Cancelling the channel completes the pending read/write with an error.
     private func withIOTimeout<Value>(_ operation: () async throws -> Value) async throws -> Value {
-        let deadline = channel.eventLoop.scheduleTask(in: ioTimeout) { [channel] in
-            channel.close(promise: nil)
-        }
+        let deadline = channel.eventLoop.scheduleTask(in: ioTimeout) { [channel] in channel.close(promise: nil) }
         defer { deadline.cancel() }
         return try await operation()
     }

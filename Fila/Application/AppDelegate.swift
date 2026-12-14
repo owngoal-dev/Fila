@@ -6,26 +6,14 @@ import FilaTerminal
 import UIKit
 
 final class AppDelegate: UIResponder, UIApplicationDelegate {
-    func application(
-        _: UIApplication,
-        didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]?,
-    ) -> Bool {
-        // First thing, so the launch itself is the log's first line. The level
-        // is whatever the log screen was last set to; verbose does not survive
-        // a relaunch, which is the right default for something that writes a
-        // line per XPC call.
+    func application(_: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         do { try TerminalTemporaryFiles.cleanup() }
         catch { FilaLog.error("Terminal configuration cleanup failed: \(error)") }
-        // Windows connecting in the moments after this are the ones iOS
-        // restored; the tab store tells them from windows opened later.
         BrowserTabStore.launchedAt = Date()
         DeviceIcons.prewarm()
-        ExecutableWatch.start { [weak self] in self?.offerRelaunch() }
+        Self.watchExecutable { [weak self] in self?.offerRelaunch() }
         AlertControllerConfiguration.accentColor = UIColor(named: "AccentColor") ?? .systemBlue
-        // The app icon, light and dark, rendered by Scripts/make-app-mark.swift.
         AlertControllerConfiguration.alertImage = UIImage(named: "AppIconMark")
-        // Module screens borrow the app's browsers, pickers and feedback from
-        // here; assigned before any scene can make one.
         BackendScreens.shell = AppBackendShell()
         let info = Bundle.main.infoDictionary
         FilaLog.info(
@@ -50,55 +38,19 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return configuration
     }
 
-    /// A window closed in the app switcher, or one iOS gave up restoring:
-    /// its tabs go with it. The one place a window's list is dropped on
-    /// purpose — see `BrowserTabStore.forget`.
     func application(_: UIApplication, didDiscardSceneSessions sessions: Set<UISceneSession>) {
         FilaLog.info("\(sessions.count) scene session(s) discarded")
         BrowserTabStore.forget(sessions.map(\.persistentIdentifier))
     }
 
-    /// A listing of a directory with a hundred thousand entries is the app's
-    /// largest allocation by a wide margin, and jetsam gives no other notice.
-    /// A screen that went blank right after one of these lines is explained.
-    func applicationDidReceiveMemoryWarning(_: UIApplication) {
-        FilaLog.warning("memory warning")
-    }
+    func applicationDidReceiveMemoryWarning(_: UIApplication) { FilaLog.warning("memory warning") }
 
-    /// No directory polling while nothing is on screen; coming back hints
-    /// every open browser once, because anything may have happened.
     func applicationDidEnterBackground(_: UIApplication) {
-        for backend in BackendComposition.fileBackends {
-            backend.setObservationPaused(true)
-        }
+        BackendComposition.fileBackends.forEach { $0.setObservationPaused(true) }
     }
 
     func applicationWillEnterForeground(_: UIApplication) {
-        for backend in BackendComposition.fileBackends {
-            backend.setObservationPaused(false)
-        }
-    }
-
-    /// An update replaced the running copy (`ExecutableWatch`). Quitting runs
-    /// the same cleanup as a normal termination.
-    private func offerRelaunch() {
-        FilaLog.info("executable replaced by an update")
-        TopPresenter.whenReady { top in
-            let alert = AlertViewController(
-                title: String.LocalizationValue("Fila Was Updated"),
-                message: String.LocalizationValue("This is still the old version. Quit Fila and open it again to use the new one."),
-            ) { context in
-                context.addAction(title: String.LocalizationValue("Later")) {
-                    context.dispose()
-                }
-                context.addAction(title: String.LocalizationValue("Quit Fila"), attribute: .accent) {
-                    context.dispose {
-                        QuietExit.run { self.applicationWillTerminate(.shared) }
-                    }
-                }
-            }
-            top.present(alert, animated: true)
-        }
+        BackendComposition.fileBackends.forEach { $0.setObservationPaused(false) }
     }
 
     func applicationWillTerminate(_: UIApplication) {
@@ -107,5 +59,53 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         catch { FilaLog.error("Terminal configuration cleanup failed: \(error)") }
         FileSession.shared.cleanupTemporaryFiles()
         FileSession.shared.link.invalidate()
+    }
+
+    private func offerRelaunch() {
+        FilaLog.info("executable replaced by an update")
+        TopPresenter.whenReady { top in
+            let alert = AlertViewController(
+                title: String.LocalizationValue("Fila Was Updated"),
+                message: String.LocalizationValue("This is still the old version. Quit Fila and open it again to use the new one."),
+            ) { context in
+                context.addAction(title: String.LocalizationValue("Later")) { context.dispose() }
+                context.addAction(title: String.LocalizationValue("Quit Fila"), attribute: .accent) {
+                    context.dispose { Self.quietExit { self.applicationWillTerminate(.shared) } }
+                }
+            }
+            top.present(alert, animated: true)
+        }
+    }
+
+    // Detects dpkg replacing the running binary via kqueue link-count drop to zero.
+    private static func watchExecutable(_ replaced: @escaping () -> Void) {
+        guard let path = Bundle.main.executablePath else { return }
+        let descriptor = open(path, O_EVTONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.delete, .link], queue: .main)
+        let check = {
+            guard !source.isCancelled else { return }
+            var status = stat()
+            guard fstat(descriptor, &status) == 0, status.st_nlink == 0 else { return }
+            source.cancel()
+            replaced()
+        }
+        source.setEventHandler(handler: check)
+        source.setRegistrationHandler(handler: check)
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+    }
+
+    @MainActor
+    private static func quietExit(cleanup: @escaping @MainActor () -> Void) {
+        let application = UIApplication.shared
+        let task = application.beginBackgroundTask()
+        // UIApplication responds to `suspend`; NSXPCConnection borrows the selector name.
+        application.perform(#selector(NSXPCConnection.suspend))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            cleanup()
+            application.endBackgroundTask(task)
+            exit(EXIT_SUCCESS)
+        }
     }
 }

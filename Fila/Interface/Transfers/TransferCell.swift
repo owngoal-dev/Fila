@@ -4,11 +4,6 @@ import SnapKit
 import Then
 import UIKit
 
-/// Running tasks expose their progress; settled tasks become compact receipts.
-///
-/// A receipt and nothing else: no control sits on a row here. Cancel belongs to
-/// the progress card the job is already showing, and a row in a scrolling list
-/// of past results is not where a destructive inverse should be one tap away.
 final class TransferCell: UICollectionViewListCell {
     private let symbolView = UIImageView()
     private let titleLabel = UILabel()
@@ -26,9 +21,7 @@ final class TransferCell: UICollectionViewListCell {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("not supported")
-    }
+    required init?(coder _: NSCoder) { fatalError("not supported") }
 
     private func build() {
         symbolView.do {
@@ -47,11 +40,9 @@ final class TransferCell: UICollectionViewListCell {
             $0.lineBreakMode = .byTruncatingMiddle
         }
         for label in [detailLabel, amountLabel, percentageLabel] {
-            label.do {
-                $0.font = .preferredFont(forTextStyle: .footnote)
-                $0.textColor = .secondaryLabel
-                $0.lineBreakMode = .byTruncatingMiddle
-            }
+            label.font = .preferredFont(forTextStyle: .footnote)
+            label.textColor = .secondaryLabel
+            label.lineBreakMode = .byTruncatingMiddle
         }
         detailLabel.numberOfLines = 0
         percentageLabel.do {
@@ -63,36 +54,29 @@ final class TransferCell: UICollectionViewListCell {
             label.adjustsFontForContentSizeCategory = true
         }
         let numbers = UIStackView(arrangedSubviews: [spinner, amountLabel, percentageLabel]).then {
-            $0.axis = .horizontal
-            $0.alignment = .center
-            $0.spacing = FilaUI.Spacing.small
+            $0.axis = .horizontal; $0.alignment = .center; $0.spacing = FilaUI.Spacing.small
         }
         progressStack.do {
-            $0.axis = .vertical
-            $0.spacing = FilaUI.Spacing.small
-            $0.addArrangedSubview(progressView)
-            $0.addArrangedSubview(numbers)
+            $0.axis = .vertical; $0.spacing = FilaUI.Spacing.small
+            $0.addArrangedSubview(progressView); $0.addArrangedSubview(numbers)
         }
         let text = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel, progressStack, detailLabel]).then {
-            $0.axis = .vertical
-            $0.spacing = FilaUI.Spacing.compact
+            $0.axis = .vertical; $0.spacing = FilaUI.Spacing.compact
             $0.setCustomSpacing(FilaUI.Spacing.medium, after: subtitleLabel)
         }
         contentView.addSubview(symbolView)
         contentView.addSubview(text)
-        symbolView.snp.makeConstraints { make in
-            make.leading.equalTo(contentView.layoutMarginsGuide)
-            make.top.equalTo(text)
-            make.width.height.equalTo(FilaUI.IconSize.file)
+        symbolView.snp.makeConstraints {
+            $0.leading.equalTo(contentView.layoutMarginsGuide)
+            $0.top.equalTo(text)
+            $0.size.equalTo(FilaUI.IconSize.file)
         }
-        text.snp.makeConstraints { make in
-            make.leading.equalTo(symbolView.snp.trailing).offset(FilaUI.Spacing.medium)
-            make.trailing.equalTo(contentView.layoutMarginsGuide)
-            make.top.bottom.equalTo(contentView.layoutMarginsGuide).inset(FilaUI.Spacing.compact)
+        text.snp.makeConstraints {
+            $0.leading.equalTo(symbolView.snp.trailing).offset(FilaUI.Spacing.medium)
+            $0.trailing.equalTo(contentView.layoutMarginsGuide)
+            $0.top.bottom.equalTo(contentView.layoutMarginsGuide).inset(FilaUI.Spacing.compact)
         }
-        separatorLayoutGuide.snp.makeConstraints { make in
-            make.leading.equalTo(text)
-        }
+        separatorLayoutGuide.snp.makeConstraints { $0.leading.equalTo(text) }
         spinner.setContentHuggingPriority(.required, for: .horizontal)
         spinner.isAccessibilityElement = false
         progressView.isAccessibilityElement = false
@@ -119,27 +103,18 @@ final class TransferCell: UICollectionViewListCell {
             percentageLabel.isHidden = fraction == nil
             percentageLabel.text = fraction.map { $0.formatted(.percent.precision(.fractionLength(0))) }
             spinner.isHidden = fraction != nil
-            if fraction == nil {
-                spinner.startAnimating()
-            }
+            if fraction == nil { spinner.startAnimating() }
             amountLabel.text = Self.workingAmount(progress)
-
         case let .finished(failure):
             if let real = operation.failure {
                 setDetail(FailureText.summary(for: real), color: .systemRed)
             } else if failure.code == .cancelled {
                 titleLabel.text = String(localized: "Cancelled")
             }
-
         case .interrupted:
-            setDetail(
-                String(localized: "Stopped when Fila closed. Check for incomplete files."),
-                color: .systemOrange,
-            )
+            setDetail(String(localized: "Stopped when Fila closed. Check for incomplete files."), color: .systemOrange)
         }
 
-        // One element: the whole row is one sentence, and nothing on it is a
-        // control VoiceOver would have to reach past it.
         titleLabel.superview?.isAccessibilityElement = true
         titleLabel.superview?.accessibilityLabel = [
             titleLabel.text, operation.subtitle, detailLabel.text,
@@ -157,18 +132,11 @@ final class TransferCell: UICollectionViewListCell {
     private static func workingAmount(_ progress: JobProgress?) -> String {
         guard let progress else { return String(localized: "Preparing…") }
         if progress.bytesTotal > 0 {
-            return FilePresentation.byteLabel(progress.bytesDone)
-                + " / " + FilePresentation.byteLabel(progress.bytesTotal)
+            return FilePresentation.byteLabel(progress.bytesDone) + " / " + FilePresentation.byteLabel(progress.bytesTotal)
         }
-        if progress.itemsTotal > 0 {
-            return "\(progress.itemsDone) / \(progress.itemsTotal)"
-        }
-        if progress.bytesDone > 0 {
-            return FilePresentation.byteLabel(progress.bytesDone)
-        }
-        if progress.itemsDone > 0 {
-            return String(localized: "\(progress.itemsDone) items")
-        }
+        if progress.itemsTotal > 0 { return "\(progress.itemsDone) / \(progress.itemsTotal)" }
+        if progress.bytesDone > 0 { return FilePresentation.byteLabel(progress.bytesDone) }
+        if progress.itemsDone > 0 { return String(localized: "\(progress.itemsDone) items") }
         return String(localized: "Preparing…")
     }
 }

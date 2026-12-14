@@ -3,8 +3,6 @@ import FilaProtocol
 import Foundation
 
 public extension FileOperations {
-    /// `clonefile(2)` on the same volume, `copyfile(3)` across one. Exclusive
-    /// and never through a link, like every other write here.
     func copyRegularFile(at source: String, to destination: String) throws {
         let source = try FilaPath.canonical(source)
         let destination = try resolveForWrite(destination)
@@ -20,12 +18,8 @@ public extension FileOperations {
         )
         var ownsTemporary = false
         do {
-            // Clone the opened file, so both paths copy the same source inode.
-            // CLONE_ACL keeps its ACLs; a kernel without the flag says EINVAL.
             var cloned = fclonefileat(input, AT_FDCWD, temporary, UInt32(CLONE_ACL)) == 0
-            if !cloned, errno == EINVAL {
-                cloned = fclonefileat(input, AT_FDCWD, temporary, 0) == 0
-            }
+            if !cloned, errno == EINVAL { cloned = fclonefileat(input, AT_FDCWD, temporary, 0) == 0 }
             ownsTemporary = cloned
             let output = Darwin.open(
                 temporary,
@@ -36,7 +30,6 @@ public extension FileOperations {
             ownsTemporary = true
             defer { close(output) }
             if !cloned {
-                // Holes stay holes where both sides can hold one.
                 guard fcopyfile(input, output, nil, copyfile_flags_t(COPYFILE_ALL | COPYFILE_DATA_SPARSE)) == 0 else {
                     throw FilaFailure(errno: errno, path: destination)
                 }
@@ -50,9 +43,7 @@ public extension FileOperations {
                 }
             }
             while fsync(output) != 0 {
-                if errno != EINTR {
-                    throw FilaFailure(errno: errno, path: destination)
-                }
+                if errno != EINTR { throw FilaFailure(errno: errno, path: destination) }
             }
             guard renamex_np(temporary, destination, UInt32(RENAME_EXCL)) == 0 else {
                 throw FilaFailure(errno: errno, path: destination)
@@ -62,13 +53,9 @@ public extension FileOperations {
                 guard fchflags(output, copied.st_flags) == 0 else { throw FilaFailure(errno: errno, path: destination) }
             }
         } catch {
-            // Only a temporary created by this invocation is eligible for
-            // cleanup. A collision never authorizes removing someone else's file.
             if ownsTemporary {
                 _ = lchflags(temporary, 0)
-                guard unlink(temporary) == 0 || errno == ENOENT else {
-                    throw FilaFailure(errno: errno, path: temporary)
-                }
+                guard unlink(temporary) == 0 || errno == ENOENT else { throw FilaFailure(errno: errno, path: temporary) }
             }
             throw error
         }

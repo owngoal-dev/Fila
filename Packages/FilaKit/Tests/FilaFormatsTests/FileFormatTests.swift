@@ -24,8 +24,6 @@ struct FileFormatTests {
         #expect(FileFormat.detect(name: "state.zqx") == nil)
     }
 
-    /// The system declares `.bin` as MacBinary, an archive. On a device it is
-    /// firmware or a dump, and its archive browser was empty or a failure.
     @Test
     func `A .bin is binary unless its bytes say archive`() {
         #expect(FileFormat.detect(name: "firmware.bin") == .binary)
@@ -93,7 +91,6 @@ struct FileFormatTests {
 
     @Test
     func `A document extension over the wrong bytes is detected as the bytes are`() {
-        // A PEM private key and a plain-text README are the usual strangers.
         #expect(FileFormat.detect(head: Data("-----BEGIN PRIVATE KEY-----\n".utf8), name: "server.key") == .text)
         #expect(FileFormat.detect(head: Data("Read me first.\n".utf8), name: "README.doc") == .text)
         #expect(FileFormat.detect(head: Data("%PDF-1.7".utf8), name: "report.docx") == .pdf)

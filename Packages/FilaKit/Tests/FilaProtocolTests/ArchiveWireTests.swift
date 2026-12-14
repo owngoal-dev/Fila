@@ -6,24 +6,17 @@
 
     @Suite("Archive jobs on the wire")
     struct ArchiveWireTests {
-        @Test(
-            arguments: [nil, false, true] as [Bool?],
-        )
+        @Test(arguments: [nil, false, true] as [Bool?])
         func `Extraction organization survives the app, daemon and helper transports`(organized: Bool?) throws {
             let request = JobRequest(
-                kind: .extract,
-                sources: ["/private/var/mobile/歌曲.zip"],
-                destination: "/private/var/mobile",
-                archive: ArchiveOptions(organizeExtraction: organized),
+                kind: .extract, sources: ["/private/var/mobile/歌曲.zip"],
+                destination: "/private/var/mobile", archive: ArchiveOptions(organizeExtraction: organized),
             )
             let message = xpc_dictionary_create(nil, nil, 0)
             request.encode(into: message)
             let daemonRequest = try #require(JobRequest(decoding: message))
             #expect(daemonRequest == request)
-            let helperRequest = try JSONDecoder().decode(
-                JobRequest.self, from: JSONEncoder().encode(daemonRequest),
-            )
-            #expect(helperRequest == request)
+            #expect(try JSONDecoder().decode(JobRequest.self, from: JSONEncoder().encode(daemonRequest)) == request)
         }
     }
 #endif

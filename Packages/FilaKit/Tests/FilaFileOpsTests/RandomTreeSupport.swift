@@ -4,10 +4,6 @@ import Darwin
 @testable import FilaProtocol
 import Foundation
 
-// Shared fixtures for the random-tree, race and cross-volume suites. Everything
-// lives under a fresh directory in /private/tmp and is removed — flags cleared
-// first — on deinit.
-
 struct HuntRandom: RandomNumberGenerator {
     var state: UInt64
     init(seed: UInt64) { state = seed }
@@ -20,94 +16,24 @@ struct HuntRandom: RandomNumberGenerator {
     }
 }
 
-/// Clears BSD flags and restores owner access below `path`, so removefile can
-/// take a tree a test made immutable or unreadable.
-func huntUnlock(_ path: String) {
-    var info = stat()
-    guard lstat(path, &info) == 0 else { return }
-    if info.st_flags != 0 { _ = lchflags(path, 0) }
-    guard info.st_mode & S_IFMT == S_IFDIR else { return }
-    _ = chmod(path, (info.st_mode & 0o7777) | S_IRWXU)
-    guard let handle = opendir(path) else { return }
-    defer { closedir(handle) }
-    while let entry = readdir(handle) {
-        let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
-            String(cString: raw.baseAddress!.assumingMemoryBound(to: CChar.self))
+func huntUnlock(_ root: String) {
+    var stack = [root]
+    while let path = stack.popLast() {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { continue }
+        if info.st_flags != 0 { _ = lchflags(path, 0) }
+        guard info.st_mode & S_IFMT == S_IFDIR else { continue }
+        _ = chmod(path, (info.st_mode & 0o7777) | S_IRWXU)
+        guard let handle = opendir(path) else { continue }
+        defer { closedir(handle) }
+        while let entry = readdir(handle) {
+            let name = String(cString: filaEntryName(entry))
+            if name != ".", name != ".." { stack.append(path + "/" + name) }
         }
-        if name == "." || name == ".." { continue }
-        huntUnlock(path + "/" + name)
     }
 }
 
-final class HuntScratch {
-    let root: String
-    private var mounts: [String] = []
-
-    init(_ label: String = "hunt") {
-        let created = "/private/tmp/fila-tests-\(label)-\(getpid())-\(UInt32.random(in: 0 ..< .max))"
-        precondition(mkdir(created, 0o755) == 0, "scratch: \(String(cString: strerror(errno)))")
-        // /private/tmp is root:wheel, and a new node takes its directory's
-        // group. A user outside wheel cannot give that group to a copy on
-        // another volume, so start from the user's own group.
-        _ = chown(created, getuid(), getgid())
-        root = (try? FilaPath.resolve(created)) ?? created
-    }
-
-    deinit {
-        for mount in mounts.reversed() { huntDetach(mount) }
-        huntUnlock(root)
-        removefile(root, nil, removefile_flags_t(REMOVEFILE_RECURSIVE))
-    }
-
-    func path(_ relative: String) -> String { root + "/" + relative }
-
-    @discardableResult
-    func directory(_ relative: String, mode: mode_t = 0o755) -> String {
-        var built = root
-        // Bytes, not Characters: "/" followed by U+0301 is one Character.
-        for component in relative.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: true) {
-            built += "/" + String(decoding: component, as: UTF8.self)
-            precondition(mkdir(built, mode) == 0 || errno == EEXIST, "mkdir \(built): \(String(cString: strerror(errno)))")
-        }
-        return built
-    }
-
-    @discardableResult
-    func file(_ relative: String, bytes: [UInt8], mode: mode_t = 0o644) -> String {
-        let path = path(relative)
-        let fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, mode)
-        precondition(fd >= 0, "open \(path): \(String(cString: strerror(errno)))")
-        _ = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-        close(fd)
-        return path
-    }
-
-    @discardableResult
-    func file(_ relative: String, _ text: String = "fila", mode: mode_t = 0o644) -> String {
-        file(relative, bytes: Array(text.utf8), mode: mode)
-    }
-
-    /// A small APFS volume mounted inside this scratch, or nil when the host
-    /// refuses (no hdiutil, sandboxed runner). Detached on deinit.
-    func mountVolume(_ name: String, megabytes: Int) -> String? {
-        let image = path(name + ".sparseimage")
-        let mountPoint = directory(name + "-mnt")
-        let create = huntRun("/usr/bin/hdiutil", ["create", "-quiet", "-size", "\(megabytes)m", "-fs", "APFS", "-type", "SPARSE", "-volname", "FilaTests\(name)", path(name)])
-        guard create == 0 else { return nil }
-        let attach = huntRun("/usr/bin/hdiutil", ["attach", "-quiet", "-nobrowse", "-noautoopen", "-owners", "on", "-mountpoint", mountPoint, image])
-        guard attach == 0 else { return nil }
-        mounts.append(mountPoint)
-        return (try? FilaPath.resolve(mountPoint)) ?? mountPoint
-    }
-}
-
-/// Whether this host attaches a disk image at all, probed once with a small
-/// one. A sandboxed runner or a container cannot, and a suite that needs a
-/// second volume is skipped there rather than failed.
-let huntCanAttachVolumes: Bool = {
-    let probe = HuntScratch("attach-probe")
-    return probe.mountVolume("probe", megabytes: 20) != nil
-}()
+let huntCanAttachVolumes: Bool = HuntScratch("attach-probe").mountVolume("probe", megabytes: 20) != nil
 
 @discardableResult
 func huntRun(_ tool: String, _ arguments: [String]) -> Int32 {
@@ -128,27 +54,15 @@ func huntDetach(_ mountPoint: String) {
     }
 }
 
-// MARK: - Snapshots
-
 struct HuntEntry: Equatable, CustomStringConvertible {
-    var kind: mode_t
-    var mode: mode_t
-    var uid: uid_t
-    var gid: gid_t
-    var flags: UInt32
-    var mtime: Int
-    var content: [UInt8]?
-    var linkTarget: String?
-    var xattrs: [String: [UInt8]]
-    var acl: String?
+    var kind: mode_t, mode: mode_t, uid: uid_t, gid: gid_t, flags: UInt32, mtime: Int
+    var content: [UInt8]?, linkTarget: String?, xattrs: [String: [UInt8]], acl: String?
 
     var description: String {
         "kind=\(String(kind, radix: 8)) mode=\(String(mode, radix: 8)) flags=\(String(flags, radix: 16)) size=\(content?.count ?? -1) link=\(linkTarget ?? "-") xattrs=\(xattrs.keys.sorted()) acl=\(acl != nil)"
     }
 }
 
-/// Flags a copy is expected to carry. UF_COMPRESSED and the SF_ flags are
-/// filesystem- or root-owned and excluded.
 let huntComparableFlags = UInt32(UF_NODUMP | UF_IMMUTABLE | UF_APPEND | UF_HIDDEN)
 
 func huntXattrs(_ path: String, ignoring: Set<String>) -> [String: [UInt8]] {
@@ -157,8 +71,7 @@ func huntXattrs(_ path: String, ignoring: Set<String>) -> [String: [UInt8]] {
     var names = [CChar](repeating: 0, count: size)
     let written = names.withUnsafeMutableBufferPointer { listxattr(path, $0.baseAddress, size, XATTR_NOFOLLOW) }
     guard written > 0 else { return [:] }
-    var result: [String: [UInt8]] = [:]
-    var start = 0
+    var result: [String: [UInt8]] = [:], start = 0
     for index in 0 ..< written where names[index] == 0 {
         defer { start = index + 1 }
         guard index > start else { continue }
@@ -185,8 +98,7 @@ func huntReadAll(_ path: String) -> [UInt8]? {
     let fd = open(path, O_RDONLY | O_NOFOLLOW)
     guard fd >= 0 else { return nil }
     defer { close(fd) }
-    var bytes: [UInt8] = []
-    var buffer = [UInt8](repeating: 0, count: 65536)
+    var bytes: [UInt8] = [], buffer = [UInt8](repeating: 0, count: 65536)
     while true {
         let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
         if count <= 0 { break }
@@ -195,7 +107,6 @@ func huntReadAll(_ path: String) -> [UInt8]? {
     return bytes
 }
 
-/// relative path -> entry, for `root` and everything beneath it. The root is "".
 func huntSnapshot(_ root: String, ignoringXattrs: Set<String> = [], includeRootFlags: Bool = true) -> [String: HuntEntry] {
     var result: [String: HuntEntry] = [:]
     func visit(_ path: String, _ relative: String) {
@@ -203,18 +114,11 @@ func huntSnapshot(_ root: String, ignoringXattrs: Set<String> = [], includeRootF
         guard lstat(path, &info) == 0 else { return }
         let kind = info.st_mode & S_IFMT
         var entry = HuntEntry(
-            kind: kind,
-            mode: info.st_mode & 0o7777,
-            uid: info.st_uid,
-            gid: info.st_gid,
-            flags: info.st_flags & huntComparableFlags,
-            mtime: info.st_mtimespec.tv_sec,
-            content: nil,
-            linkTarget: nil,
-            xattrs: huntXattrs(path, ignoring: ignoringXattrs),
-            acl: huntACL(path),
+            kind: kind, mode: info.st_mode & 0o7777, uid: info.st_uid, gid: info.st_gid,
+            flags: (!includeRootFlags && relative.isEmpty) ? 0 : (info.st_flags & huntComparableFlags),
+            mtime: info.st_mtimespec.tv_sec, content: nil, linkTarget: nil,
+            xattrs: huntXattrs(path, ignoring: ignoringXattrs), acl: huntACL(path),
         )
-        if !includeRootFlags, relative.isEmpty { entry.flags = 0 }
         switch kind {
         case S_IFREG:
             entry.content = huntReadAll(path)
@@ -223,21 +127,17 @@ func huntSnapshot(_ root: String, ignoringXattrs: Set<String> = [], includeRootF
             let length = readlink(path, &buffer, buffer.count - 1)
             if length >= 0 { buffer[length] = 0; entry.linkTarget = String(cString: buffer) }
         case S_IFDIR:
-            // Directory mtimes move as entries are created; compare only the rest.
             entry.mtime = 0
             if let handle = opendir(path) {
                 var names: [String] = []
                 while let record = readdir(handle) {
-                    let name = withUnsafeBytes(of: record.pointee.d_name) { raw in
-                        String(cString: raw.baseAddress!.assumingMemoryBound(to: CChar.self))
-                    }
+                    let name = withUnsafeBytes(of: record.pointee.d_name) { String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
                     if name != ".", name != ".." { names.append(name) }
                 }
                 closedir(handle)
                 for name in names { visit(path + "/" + name, relative.isEmpty ? name : relative + "/" + name) }
             }
-        default:
-            break
+        default: break
         }
         result[relative] = entry
     }
@@ -245,7 +145,6 @@ func huntSnapshot(_ root: String, ignoringXattrs: Set<String> = [], includeRootF
     return result
 }
 
-/// The differences between two snapshots, one line each.
 func huntDiff(_ expected: [String: HuntEntry], _ actual: [String: HuntEntry]) -> [String] {
     var lines: [String] = []
     for key in Set(expected.keys).union(actual.keys).sorted() {
@@ -259,28 +158,15 @@ func huntDiff(_ expected: [String: HuntEntry], _ actual: [String: HuntEntry]) ->
     return lines
 }
 
-// MARK: - Random trees
-
 struct HuntTreeOptions {
-    var immutable = false
-    var fifo = false
-    var hardLinks = true
-    var sparse = false
-    var resourceFork = true
-    var acl = true
-    var longNames = true
-    var maxDepth = 6
+    var immutable = false, fifo = false, hardLinks = true, sparse = false, resourceFork = true, acl = true, longNames = true, maxDepth = 6
 }
 
-/// A random tree at `root` (created). Returns how many nodes it made.
 @discardableResult
 func huntBuildTree(at root: String, seed: UInt64, nodes: Int, options: HuntTreeOptions = HuntTreeOptions()) -> Int {
     var random = HuntRandom(seed: seed)
     precondition(mkdir(root, 0o755) == 0 || errno == EEXIST)
-    var directories = [root]
-    var files: [String] = []
-    var made = 0
-    var immutables: [String] = []
+    var directories = [root], files: [String] = [], immutables: [String] = [], made = 0
     func name(_ index: Int) -> String {
         if options.longNames, Int.random(in: 0 ..< 12, using: &random) == 0 {
             let stem = "L\(index)-"
@@ -301,8 +187,7 @@ func huntBuildTree(at root: String, seed: UInt64, nodes: Int, options: HuntTreeO
             directories.append(path)
         case 3 ..< 7:
             let size = [0, 1, 17, 4096, 70000].randomElement(using: &random)!
-            var bytes = [UInt8](repeating: 0, count: size)
-            for i in bytes.indices { bytes[i] = UInt8(truncatingIfNeeded: random.next()) }
+            let bytes = (0 ..< size).map { _ in UInt8(truncatingIfNeeded: random.next()) }
             let fd = open(path, O_CREAT | O_EXCL | O_WRONLY, [0o644, 0o600, 0o755, 0o444].randomElement(using: &random)!)
             guard fd >= 0 else { continue }
             _ = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
@@ -321,11 +206,7 @@ func huntBuildTree(at root: String, seed: UInt64, nodes: Int, options: HuntTreeO
         case 7:
             let targets = ["missing", "../", "/private/tmp", "self-\(index)", files.last.map { ($0 as NSString).lastPathComponent } ?? "x"]
             let target = targets.randomElement(using: &random)!
-            if target == "self-\(index)" {
-                _ = symlink(path, path) // a loop onto itself
-            } else {
-                _ = symlink(target, path)
-            }
+            _ = symlink(target == "self-\(index)" ? path : target, path)
         case 8:
             if options.hardLinks, let existing = files.randomElement(using: &random) {
                 _ = link(existing, path)
@@ -337,7 +218,7 @@ func huntBuildTree(at root: String, seed: UInt64, nodes: Int, options: HuntTreeO
                 close(fd)
             }
         default:
-            if options.fifo { _ = mkfifo(path, 0o644) } else { _ = mkdir(path, 0o700) }
+            _ = options.fifo ? mkfifo(path, 0o644) : mkdir(path, 0o700)
         }
         made += 1
     }
@@ -363,7 +244,6 @@ func huntRunJob(_ request: JobRequest, _ operations: FileOperations, report: @es
     return job.run { report(job, $0) }
 }
 
-/// Names in `directory` that look like an unpublished job temporary.
 func huntLeftoverTemporaries(in directory: String) -> [String] {
     ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).filter {
         $0.hasPrefix(".fila-copy-") || $0.hasPrefix(".fila-provider-")

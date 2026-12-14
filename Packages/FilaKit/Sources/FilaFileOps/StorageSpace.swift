@@ -2,8 +2,6 @@ import Darwin
 import FilaProtocol
 import Foundation
 
-/// Keep a reserve on the volume receiving a write. This is a live check, not
-/// a reservation: concurrent writers can still consume space after statfs.
 public enum StorageSpace {
     public static let reserveByteCount: Int64 = 256 * 1024 * 1024
 

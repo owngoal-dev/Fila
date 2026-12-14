@@ -1,8 +1,6 @@
 import AVFoundation
 import Foundation
 
-/// File tags and their MusicLibrary field names. Unknown tags remain in the
-/// unchanged audio file; only understood fields are sent to the native API.
 public struct MusicImportMetadata: Sendable {
     public var strings: [String: String] = [:]
     public var numbers: [String: Int64] = [:]
@@ -37,37 +35,23 @@ public struct MusicImportMetadata: Sendable {
                           "itsk/soaa": "SortAlbumArtist", "itsk/soco": "SortComposer"][identifier?.rawValue ?? ""]
                 }
             }
-            if let field, let text, !text.isEmpty {
-                result.strings[field] = text
-            }
+            if let field, let text, !text.isEmpty { result.strings[field] = text }
             if item.commonKey == .commonKeyArtwork, result.artwork == nil {
                 result.artwork = try await item.load(.dataValue)
             }
             switch identifier {
-            case .iTunesMetadataTrackNumber, .id3MetadataTrackNumber,
-                 .iTunesMetadataDiscNumber, .id3MetadataPartOfASet:
+            case .iTunesMetadataTrackNumber, .id3MetadataTrackNumber, .iTunesMetadataDiscNumber, .id3MetadataPartOfASet:
                 let isDisc = identifier == .iTunesMetadataDiscNumber || identifier == .id3MetadataPartOfASet
-                let data = try await item.load(.dataValue)
-                let pair = numberPair(text: text, data: data)
-                if let number = pair.number {
-                    result.numbers[isDisc ? "DiscNumber" : "TrackNumber"] = number
-                }
-                if let total = pair.total {
-                    result.numbers[isDisc ? "DiscCount" : "TrackCount"] = total
-                }
+                let pair = numberPair(text: text, data: try await item.load(.dataValue))
+                if let number = pair.number { result.numbers[isDisc ? "DiscNumber" : "TrackNumber"] = number }
+                if let total = pair.total { result.numbers[isDisc ? "DiscCount" : "TrackCount"] = total }
             case .iTunesMetadataDiscCompilation:
-                if let number = try await item.load(.numberValue) {
-                    result.numbers["Compilation"] = number.boolValue ? 1 : 0
-                }
+                if let number = try await item.load(.numberValue) { result.numbers["Compilation"] = number.boolValue ? 1 : 0 }
             case .iTunesMetadataReleaseDate, .id3MetadataYear, .id3MetadataRecordingTime, .id3MetadataReleaseTime:
                 if let text {
-                    if let year = Int64(text.prefix(4)), (1 ... 9999).contains(year) {
-                        result.numbers["Year"] = year
-                    }
+                    if let year = Int64(text.prefix(4)), (1 ... 9999).contains(year) { result.numbers["Year"] = year }
                     result.strings["ReleaseDate"] = text
-                    if let date = releaseDate(text) {
-                        result.numbers["ReleaseDateTime"] = Int64(date.timeIntervalSinceReferenceDate)
-                    }
+                    if let date = releaseDate(text) { result.numbers["ReleaseDateTime"] = Int64(date.timeIntervalSinceReferenceDate) }
                 }
             default: break
             }
@@ -82,13 +66,10 @@ public struct MusicImportMetadata: Sendable {
             formatter.timeZone = TimeZone(secondsFromGMT: 0)
             formatter.dateFormat = "yyyy-MM-dd HH:mm"
             formatter.isLenient = false
-            // Date-only releases use UTC noon, matching MusicLibrary's storage.
             return formatter.date(from: text + " 12:00")
         }
         let formatter = ISO8601DateFormatter()
-        if let date = formatter.date(from: text) {
-            return date
-        }
+        if let date = formatter.date(from: text) { return date }
         formatter.formatOptions.insert(.withFractionalSeconds)
         return formatter.date(from: text)
     }

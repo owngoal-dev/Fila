@@ -5,8 +5,6 @@
     import MediaPlayer
     import UIKit
 
-    /// All writes stay with MusicLibrary, which owns album/artist grouping, sort
-    /// maps and library notifications. No SQL UPDATE is issued by Fila.
     public actor MusicLibraryEditor {
         public static let shared = MusicLibraryEditor()
         public static let databasePath = "/var/mobile/Media/iTunes_Control/iTunes/MediaLibrary.sqlitedb"
@@ -17,9 +15,7 @@
             case genre = "Genre", composer = "Composer", year = "Year"
             case trackNumber = "TrackNumber", discNumber = "DiscNumber", comment = "Comment"
 
-            public var isNumber: Bool {
-                self == .year || self == .trackNumber || self == .discNumber
-            }
+            public var isNumber: Bool { self == .year || self == .trackNumber || self == .discNumber }
         }
 
         public struct Details: Sendable {
@@ -33,8 +29,6 @@
                 MPMediaLibrary.default().beginGeneratingLibraryChangeNotifications()
                 observingLibrary = true
             }
-            // MediaPlayer resolves the active library and owns the music predicate.
-            // Avoid relying on private columns to decide which songs are visible.
             let items = MPMediaQuery.songs().items ?? []
             try Task.checkCancellation()
             FilaLog.info("Music library query returned \(items.count) songs")
@@ -63,20 +57,18 @@
         }
 
         public nonisolated static func exportName(title: String, sourcePath: String) -> String {
-            MusicExportNaming.name(
-                title: title,
-                sourcePath: sourcePath,
-                untitled: String(localized: "Untitled", bundle: MusicLibraryBackend.bundle),
-            )
+            MusicExportNaming.name(title: title, sourcePath: sourcePath, untitled: String(localized: "Untitled", bundle: MusicLibraryBackend.bundle))
+        }
+
+        private func songItem(id: Int64) -> MPMediaItem? {
+            let query = MPMediaQuery.songs()
+            query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: UInt64(bitPattern: id)), forProperty: MPMediaItemPropertyPersistentID))
+            return query.items?.first
         }
 
         public func exportPath(id: Int64) async throws -> String {
             try await authorize()
-            let query = MPMediaQuery.songs()
-            query.addFilterPredicate(MPMediaPropertyPredicate(
-                value: NSNumber(value: UInt64(bitPattern: id)), forProperty: MPMediaItemPropertyPersistentID,
-            ))
-            guard let item = query.items?.first, !item.hasProtectedAsset, !item.isCloudItem else {
+            guard let item = songItem(id: id), !item.hasProtectedAsset, !item.isCloudItem else {
                 throw error(String(localized: "Only downloaded, unprotected songs can be exported.", bundle: MusicLibraryBackend.bundle))
             }
             return try nativeLibrary().localPath(forTrackID: id)
@@ -84,24 +76,15 @@
 
         public func artwork(id: Int64, pixelSize: Int) -> Data? {
             guard !Task.isCancelled, MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
-            let query = MPMediaQuery.songs()
-            query.addFilterPredicate(MPMediaPropertyPredicate(
-                value: NSNumber(value: UInt64(bitPattern: id)), forProperty: MPMediaItemPropertyPersistentID,
-            ))
-            let image = query.items?.first?.artwork?.image(at: CGSize(width: pixelSize, height: pixelSize))
-            guard !Task.isCancelled else { return nil }
-            return image?.pngData()
+            let image = songItem(id: id)?.artwork?.image(at: CGSize(width: pixelSize, height: pixelSize))
+            return Task.isCancelled ? nil : image?.pngData()
         }
 
-        /// MusicLibrary's write completes before MediaPlayer invalidates its cache.
-        /// Return only a fetched snapshot that actually reflects this operation.
         func tracks(confirming id: Int64, present: Bool) async throws -> [MusicLibraryTrack] {
             let deadline = ProcessInfo.processInfo.systemUptime + 10
             while true {
                 let result = try await tracks()
-                if result.contains(where: { $0.id == id }) == present {
-                    return result
-                }
+                if result.contains(where: { $0.id == id }) == present { return result }
                 guard ProcessInfo.processInfo.systemUptime < deadline else {
                     throw error(String(localized: "The music library has not finished updating. Refresh the list to check.", bundle: MusicLibraryBackend.bundle))
                 }
@@ -117,53 +100,34 @@
                 values = try native.values(forTrackID: id)
             } catch { throw unavailable() }
             return Details(
-                values: Dictionary(uniqueKeysWithValues: Field.allCases.map {
-                    ($0, values[$0.rawValue] ?? "")
-                }),
+                values: Dictionary(uniqueKeysWithValues: Field.allCases.map { ($0, values[$0.rawValue] ?? "") }),
                 editableFields: Set(native.editableFields.compactMap(Field.init(rawValue:))),
             )
         }
 
-        /// Each action changes one field. A failed field cannot leave unrelated
-        /// edits half-applied, and values not edited by the user are never sent.
         public func save(id: Int64, field: Field, original: String, value: String) throws -> Details {
-            let replacement: Any
-            let expected: String
+            let replacement: Any, expected: String
             if field.isNumber {
                 guard let number = Int(value), (0 ... 9999).contains(number) else {
                     throw error(String(localized: "Enter a whole number from 0 to 9999.", bundle: MusicLibraryBackend.bundle))
                 }
-                replacement = NSNumber(value: number)
-                expected = String(number)
+                (replacement, expected) = (NSNumber(value: number), String(number))
             } else {
                 guard !value.utf8.contains(0), value.utf8.count <= 16384 else {
-                    throw error(String(
-                        localized: "This value is too long or includes a character that cannot be saved. Change it and try again.",
-                        bundle: MusicLibraryBackend.bundle,
-                    ))
+                    throw error(String(localized: "This value is too long or includes a character that cannot be saved. Change it and try again.", bundle: MusicLibraryBackend.bundle))
                 }
-                replacement = value
-                expected = value
+                (replacement, expected) = (value, value)
             }
             let before = try details(id: id)
             guard before.editableFields.contains(field) else { throw unavailable() }
             guard before.values[field] == original else { throw changed() }
-            if expected == original {
-                return before
-            }
+            if expected == original { return before }
 
-            // The native bridge rereads before writing and catches Objective-C
-            // exceptions before they can unwind Swift.
             do {
                 try nativeLibrary().setValue(replacement, forField: field.rawValue, trackID: id, expected: original)
             } catch let failure as NSError {
-                if failure.domain == "MusicLibrary", failure.code == 2 {
-                    throw changed()
-                }
-                throw error(String(
-                    localized: "The music library could not save this change. Reopen the song’s details and try again.",
-                    bundle: MusicLibraryBackend.bundle,
-                ))
+                if failure.domain == "MusicLibrary", failure.code == 2 { throw changed() }
+                throw error(String(localized: "The music library could not save this change. Reopen the song’s details and try again.", bundle: MusicLibraryBackend.bundle))
             }
             let saved = try details(id: id)
             guard saved.values[field] == expected else {

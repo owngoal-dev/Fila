@@ -3,33 +3,20 @@ import FilaClient
 import FilaProtocol
 import Foundation
 
-/// Names and artwork identities for the directories apps own: their
-/// bundles, their data containers and their group containers. Display
-/// metadata only; every operation keeps the directory's real name.
 public enum ApplicationFolderDecorations {
     static let dataRoot = "/var/mobile/Containers/Data/Application"
     static let bundleRoot = ApplicationCatalog.bundleRoot
     static let groupRoot = "/var/mobile/Containers/Shared/AppGroup"
+    private static let identifiers = IdentifierCache()
 
-    /// Whether a listing can carry any decoration at all: a container root,
-    /// or a folder with an app bundle in it. A string comparison and a walk
-    /// over the names — cheap enough to ask before the catalogue is loaded,
-    /// which is the point: nearly every folder answers no, and the answer
-    /// needs no LaunchServices call.
     static func decorates(_ directory: String, entries: [(name: String, isDirectory: Bool)]) -> Bool {
         [dataRoot, bundleRoot, groupRoot].contains(displayPath(directory))
-            || entries.contains(where: {
-                // A suffix test, not a `URL` per entry: this runs over every
-                // name of every listing, and nearly all of them answer no.
+            || entries.contains {
                 $0.isDirectory && $0.name.utf8.count > 4
                     && $0.name.range(of: ".app", options: [.anchored, .backwards, .caseInsensitive]) != nil
-            })
+            }
     }
 
-    /// Decorations for the directories in `directory`, keyed by entry name.
-    /// `read` fetches a small file — a container's metadata plist — as the
-    /// local layer opens it, root-owned or not, and throws the layer's
-    /// `FilaFailure` when it cannot.
     static func load(
         in directory: String,
         entries: [(name: String, isDirectory: Bool)],
@@ -43,17 +30,11 @@ public enum ApplicationFolderDecorations {
             guard url.deletingLastPathComponent().path == root else { return }
             matches[url.lastPathComponent] = entry.value
         }
-        // LaunchServices knows the apps it launches. Containers of extensions,
-        // of system services and of apps since removed are not among them, but
-        // every container says whose it is in its own metadata plist, so the
-        // rest are named from that — by the installed app's name where the
-        // identifier is an app's, else by the identifier itself.
         guard [dataRoot, groupRoot, bundleRoot].contains(root) else { return result }
         let byIdentifier = Dictionary(apps.map { ($0.bundleIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
         for entry in entries where entry.isDirectory && result[entry.name] == nil {
             guard !Task.isCancelled else { return result }
-            guard let identifier = await containerIdentifier(at: root + "/" + entry.name, read: read)
-            else { continue }
+            guard let identifier = await containerIdentifier(at: root + "/" + entry.name, read: read) else { continue }
             let owner = byIdentifier[identifier]
             result[entry.name] = FolderDecoration(
                 name: owner?.name ?? (root == groupRoot ? identifier : InstalledApp.name(identifier: identifier)),
@@ -64,46 +45,23 @@ public enum ApplicationFolderDecorations {
         return result
     }
 
-    /// Container identity is stable for the life of the directory; read once.
-    private static let identifiers = IdentifierCache()
-
-    /// `MCMMetadataIdentifier` from the container manager's own record inside
-    /// the directory: the bundle identifier for a data container, the group
-    /// identifier for a shared one. Small: a few hundred bytes.
-    ///
-    /// An answer is kept: what the file says, with or without an identifier
-    /// in it, and a refusal that will not change — no such file, not a
-    /// directory, not permitted — which every listing of the container root
-    /// would otherwise ask the filesystem again. A read that failed for any
-    /// other reason — the daemon restarting, an open that lost a race — says
-    /// nothing about the container, and the next listing asks again rather
-    /// than leaving it unnamed for the session.
     private static func containerIdentifier(at path: String, read: (String) async throws -> Data) async -> String? {
-        if let cached = identifiers[path] {
-            return cached
-        }
-        let metadata = path + "/.com.apple.mobile_container_manager.metadata.plist"
+        if let cached = identifiers[path] { return cached }
         let data: Data
         do {
-            data = try await read(metadata)
+            data = try await read(path + "/.com.apple.mobile_container_manager.metadata.plist")
         } catch let failure as FilaFailure where [ENOENT, ENOTDIR, EACCES, EPERM].contains(failure.systemError) {
             identifiers[path] = .some(nil)
             return nil
         } catch {
             return nil
         }
-        let identifier: String? = {
-            guard let plist = try? PropertyListSerialization
-                .propertyList(from: data, options: [], format: nil) as? [String: Any],
-                let identifier = plist["MCMMetadataIdentifier"] as? String, !identifier.isEmpty else { return nil }
-            return identifier
-        }()
+        let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any]
+        let identifier = (plist?["MCMMetadataIdentifier"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         identifiers[path] = .some(identifier)
         return identifier
     }
 
-    /// One table for many lookups: a breadcrumb asks once per crumb, and the
-    /// table is a walk over every installed app.
     static func lookup(for apps: [InstalledApp]) -> (String) -> FolderDecoration? {
         let table = presentations(for: apps)
         return { table[displayPath($0)] }
@@ -117,9 +75,7 @@ public enum ApplicationFolderDecorations {
             if bundleContainer.deletingLastPathComponent().path == bundleRoot {
                 containers.append((bundleContainer.path, nil))
             }
-            if let dataPath = app.dataPath {
-                containers.append((dataPath, nil))
-            }
+            if let dataPath = app.dataPath { containers.append((dataPath, nil)) }
             containers += app.groupPaths.map { ($0.value, $0.key) }
             for container in containers {
                 matches[displayPath(container.path), default: []].append((app, container.group))
@@ -137,7 +93,6 @@ public enum ApplicationFolderDecorations {
         }
     }
 
-    /// These aliases affect lookup labels only; they never decide permission or operation paths.
     static func displayPath(_ path: String) -> String {
         let path = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
         return path.hasPrefix("/private/var/") ? String(path.dropFirst("/private".count)) : path

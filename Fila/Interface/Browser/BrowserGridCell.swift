@@ -5,13 +5,10 @@ import SnapKit
 import Then
 import UIKit
 
-/// The grid cell: a thumbnail where one can be made, the icon otherwise.
 final class BrowserGridCell: UICollectionViewCell {
     private let image = UIImageView()
     private let appBadge = UIImageView()
     private let label = UILabel()
-    /// Identifies the load in flight, so a cell that was reused mid-read does
-    /// not end up showing the previous file's thumbnail.
     private var token = UUID()
     private var thumbnailTask: Task<Void, Never>?
 
@@ -22,10 +19,10 @@ final class BrowserGridCell: UICollectionViewCell {
             $0.backgroundColor = .systemBackground
             $0.layer.cornerRadius = 6
             $0.clipsToBounds = true
+            $0.isAccessibilityElement = false
         }
         image.addSubview(appBadge)
         image.isAccessibilityElement = false
-        appBadge.isAccessibilityElement = false
         label.do {
             $0.font = .preferredFont(forTextStyle: .footnote)
             $0.adjustsFontForContentSizeCategory = true
@@ -35,33 +32,29 @@ final class BrowserGridCell: UICollectionViewCell {
         }
         contentView.addSubview(image)
         contentView.addSubview(label)
-        image.snp.makeConstraints { make in
-            make.top.equalToSuperview().offset(6)
-            make.centerX.equalToSuperview()
-            make.width.equalTo(64)
-            make.height.equalTo(image.snp.width)
+        contentView.layer.cornerRadius = 8
+        contentView.clipsToBounds = true
+        image.snp.makeConstraints {
+            $0.top.equalToSuperview().offset(6)
+            $0.centerX.equalToSuperview()
+            $0.width.equalTo(64)
+            $0.height.equalTo(image.snp.width)
         }
-        appBadge.snp.makeConstraints { make in
-            make.width.equalTo(image).multipliedBy(0.55)
-            make.height.equalTo(appBadge.snp.width)
-            make.trailing.bottom.equalTo(image)
+        appBadge.snp.makeConstraints {
+            $0.width.equalTo(image).multipliedBy(0.55)
+            $0.height.equalTo(appBadge.snp.width)
+            $0.trailing.bottom.equalTo(image)
         }
-        label.snp.makeConstraints { make in
-            make.top.equalTo(image.snp.bottom).offset(FilaUI.Spacing.compact)
-            make.leading.equalToSuperview().offset(2)
-            make.trailing.equalToSuperview().offset(-2)
+        label.snp.makeConstraints {
+            $0.top.equalTo(image.snp.bottom).offset(FilaUI.Spacing.compact)
+            $0.leading.equalToSuperview().offset(2)
+            $0.trailing.equalToSuperview().offset(-2)
         }
-        // One element: the tile is a picture and its name, and `configure`
-        // writes the sentence. Without this the cell's own label is never
-        // read — the name label under the icon is what VoiceOver stops on.
         isAccessibilityElement = true
         accessibilityTraits = .button
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("not supported")
-    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("not supported") }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -74,8 +67,6 @@ final class BrowserGridCell: UICollectionViewCell {
     override var isSelected: Bool {
         didSet {
             contentView.backgroundColor = isSelected ? .systemFill : nil
-            // The fill is the only thing that says "picked" in the grid, and
-            // a custom element gets no selected state from UIKit.
             accessibilityTraits = isSelected ? [.button, .selected] : [.button]
         }
     }
@@ -89,26 +80,18 @@ final class BrowserGridCell: UICollectionViewCell {
         label.textColor = presentation == nil ? .label : .systemBrown
         let isApplication = presentation != nil && URL(fileURLWithPath: node.name).pathExtension.lowercased() == "app"
         appBadge.isHidden = presentation == nil || isApplication
-        accessibilityLabel = [presentation?.name, presentation?.detail, node.name]
-            .compactMap(\.self)
-            .joined(separator: ", ")
+        accessibilityLabel = [presentation?.name, presentation?.detail, node.name].compactMap(\.self).joined(separator: ", ")
         image.showIcon(FilePresentation.image(for: node))
         image.alpha = node.isHidden ? 0.5 : 1
-        contentView.layer.cornerRadius = 8
-        contentView.clipsToBounds = true
 
         let token = UUID()
         self.token = token
         if let presentation, let artwork = SystemCapabilities.applicationArtwork {
-            // Same seam as the thumbnail: cached artwork now, the rest later,
-            // and only onto the cell that is still showing this node.
             let target = isApplication ? image : appBadge
             if let cached = artwork.cachedIcon(for: presentation.applicationIdentifier) {
                 target.image = cached
             } else {
-                if !isApplication {
-                    appBadge.image = artwork.placeholder
-                }
+                if !isApplication { appBadge.image = artwork.placeholder }
                 Task { [weak self] in
                     let icon = await artwork.icon(for: presentation.applicationIdentifier)
                     guard let self, self.token == token else { return }

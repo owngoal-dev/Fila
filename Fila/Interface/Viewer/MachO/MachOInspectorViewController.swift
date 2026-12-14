@@ -6,32 +6,20 @@ import SnapKit
 import Then
 import UIKit
 
-/// Each architecture has a short summary and separate lists for its metadata.
 final class MachOInspectorViewController: TabContentViewController {
     private enum Row {
         case fact(String, String)
-        /// Tapping opens the entitlements as a property list tree.
         case entitlements(PropertyListValue)
-        /// Tapping opens the full list; the row shows how many there are.
         case list(String, [String])
 
-        /// The left column, and half of the row's identity.
         var label: String {
             switch self {
-            case let .fact(label, _): label
+            case let .fact(label, _), let .list(label, _): label
             case .entitlements: String(localized: "Entitlements")
-            case let .list(label, _): label
             }
         }
     }
 
-    /// A row's identity: which slice, and which fact about it.
-    ///
-    /// The slice has to be in there. A universal binary states the same facts
-    /// once per architecture — "Type · Execute" appears in both the arm64 and
-    /// the arm64e section — and a label on its own would put that identifier in
-    /// the snapshot twice, which raises rather than draws. Within a slice no two
-    /// rows share a label.
     private struct Item: Hashable {
         let slice: Int
         let label: String
@@ -41,9 +29,6 @@ final class MachOInspectorViewController: TabContentViewController {
     private let table = UITableView(frame: .zero, style: .insetGrouped)
     private var readingTask: Task<Void, Never>?
     private var dataSource: TitledTableDataSource<Int, Item>!
-    /// Architecture names, by slice. The section identifier is the slice number
-    /// rather than the name because nothing stops a fat file carrying two slices
-    /// that name themselves the same; the list is built once and never moves.
     private var names: [String] = []
     private var rows: [Item: Row] = [:]
 
@@ -54,14 +39,13 @@ final class MachOInspectorViewController: TabContentViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit { readingTask?.cancel() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-
         table.do {
             $0.delegate = self
             $0.backgroundView = StatusView(content: .loading(String(localized: "Loading…")))
@@ -86,31 +70,24 @@ final class MachOInspectorViewController: TabContentViewController {
                     let image = try FilaFormats.MachOImage(descriptor: descriptor)
                     return try image.slices.map { slice in
                         try Task.checkCancellation()
-                        // Per slice: entitlements this model cannot hold make
-                        // one row unreadable, not the whole inspection.
                         return try (slice, image.inspect(slice), Result { try image.entitlements(of: slice)?.root })
                     }
                 }
                 do {
-                    let architectures = try await withTaskCancellationHandler {
-                        try await worker.value
-                    } onCancel: { worker.cancel() }
+                    let architectures = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                     guard !Task.isCancelled, let self else { return }
                     var updatedRows: [Item: Row] = [:]
                     var updatedNames: [String] = []
                     var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
                     for (index, architecture) in architectures.enumerated() {
-                        let entitlements = architecture.2.map { $0.map(Self.displayValue) }
                         let built = Self.rows(
                             for: architecture.0,
                             inspection: architecture.1,
-                            entitlements: entitlements,
+                            entitlements: architecture.2.map { $0.map(Self.displayValue) },
                             isUniversal: architectures.count > 1,
                         )
                         let items = built.map { Item(slice: index, label: $0.label) }
-                        for (item, row) in zip(items, built) {
-                            updatedRows[item] = row
-                        }
+                        for (item, row) in zip(items, built) { updatedRows[item] = row }
                         updatedNames.append(architecture.0.architecture)
                         snapshot.appendSections([index])
                         snapshot.appendItems(items, toSection: index)
@@ -128,8 +105,6 @@ final class MachOInspectorViewController: TabContentViewController {
             }
         } catch { showFailure(error) }
     }
-
-    deinit { readingTask?.cancel() }
 
     private func showFailure(_ error: Error) {
         guard rows.isEmpty else { return }
@@ -150,7 +125,6 @@ final class MachOInspectorViewController: TabContentViewController {
             content.secondaryTextProperties.color = .secondaryLabel
             content.secondaryTextProperties.numberOfLines = 0
             content.text = item.label
-
             switch self?.rows[item] {
             case let .fact(_, value):
                 content.secondaryText = value
@@ -167,7 +141,6 @@ final class MachOInspectorViewController: TabContentViewController {
             case nil:
                 break
             }
-
             cell.contentConfiguration = content
             return cell
         }
@@ -180,70 +153,17 @@ final class MachOInspectorViewController: TabContentViewController {
         entitlements: Result<PropertyListValue?, Error>,
         isUniversal: Bool,
     ) -> [Row] {
-        var rows: [Row] = [
-            .fact(String(localized: "Type"), fileType(architecture.fileType)),
-            .fact(String(localized: "Signature"), architecture.isCodeSigned
-                ? (inspection.isAdHoc == true ? String(localized: "Ad hoc") : String(localized: "Signed"))
-                : String(localized: "None")),
-            .list(String(localized: "Linked Libraries"), architecture.linkedLibraries),
-        ]
-        switch entitlements {
-        case let .success(value?):
-            rows.append(.entitlements(value))
-        case .success(nil):
-            rows.append(.fact(String(localized: "Entitlements"), String(localized: "None")))
+        let entitlementsRow: Row = switch entitlements {
+        case let .success(value?): .entitlements(value)
+        case .success(nil): .fact(String(localized: "Entitlements"), String(localized: "None"))
         case .failure:
-            rows.append(.fact(
+            .fact(
                 String(localized: "Entitlements"),
                 String(
                     localized: "Unreadable",
                     comment: "The value of a binary's Entitlements row when its signature carries entitlements Fila cannot read.",
                 ),
-            ))
-        }
-        rows.append(.list(String(localized: "Runpaths"), inspection.runpaths))
-        rows.append(.list(String(localized: "Load Commands"), inspection.loadCommands))
-        rows.append(.list(String(localized: "Segments"), inspection.segments.map { segment in
-            [
-                segment.name + " · " + segment.protections,
-                String(localized: "Virtual Address") + ": " + String(format: "0x%llX", segment.virtualAddress)
-                    + " · " + FilePresentation.byteLabel(Int64(clamping: segment.virtualSize)),
-                String(localized: "File Offset") + ": " + String(format: "0x%llX", segment.fileOffset)
-                    + " · " + FilePresentation.byteLabel(Int64(clamping: segment.fileSize)),
-                String(localized: "Sections") + ": " + segment.sections.joined(separator: ", "),
-            ].joined(separator: "\n")
-        }))
-
-        var details: [String] = []
-        if isUniversal {
-            details.append(String(localized: "Slice Size") + ": " + FilePresentation.byteLabel(architecture.byteCount))
-        }
-        if let name = architecture.installName {
-            details.append(String(localized: "Install Name") + ": " + name)
-        }
-        if let platform = inspection.platform {
-            details.append(String(localized: "Platform") + ": " + platform)
-        }
-        if let minimum = inspection.minimumOS {
-            details.append(String(localized: "Minimum OS") + ": " + minimum)
-        }
-        if let sdk = inspection.sdk {
-            details.append(String(localized: "SDK") + ": " + sdk)
-        }
-        if let source = inspection.sourceVersion {
-            details.append(String(localized: "Source Version") + ": " + source)
-        }
-        if let entry = inspection.entryOffset {
-            details.append(String(localized: "Entry Offset") + ": " + String(format: "0x%llX", entry))
-        }
-        if let count = inspection.symbolCount {
-            details.append(String(localized: "Symbols") + ": " + String(count))
-        }
-        if let uuid = architecture.uuid {
-            details.append(String(localized: "UUID") + ": " + uuid.uuidString)
-        }
-        if !inspection.flags.isEmpty {
-            details.append(String(localized: "Flags") + ": " + inspection.flags.joined(separator: ", "))
+            )
         }
         let encryption = if let method = inspection.encryptionMethod, method != 0 {
             String(
@@ -254,28 +174,54 @@ final class MachOInspectorViewController: TabContentViewController {
         } else {
             String(localized: "Not encrypted")
         }
-        details.append(String(localized: "Encryption") + ": " + encryption)
-        if let identifier = inspection.signingIdentifier {
-            details.append(String(localized: "Signing Identifier") + ": " + identifier)
-        }
-        if let team = inspection.teamIdentifier {
-            details.append(String(localized: "Team Identifier") + ": " + team)
-        }
-        rows.append(.list(String(localized: "Details"), details))
-        return rows
+        let details: [(String, String?)] = [
+            (String(localized: "Slice Size"), isUniversal ? FilePresentation.byteLabel(architecture.byteCount) : nil),
+            (String(localized: "Install Name"), architecture.installName),
+            (String(localized: "Platform"), inspection.platform),
+            (String(localized: "Minimum OS"), inspection.minimumOS),
+            (String(localized: "SDK"), inspection.sdk),
+            (String(localized: "Source Version"), inspection.sourceVersion),
+            (String(localized: "Entry Offset"), inspection.entryOffset.map { String(format: "0x%llX", $0) }),
+            (String(localized: "Symbols"), inspection.symbolCount.map(String.init)),
+            (String(localized: "UUID"), architecture.uuid?.uuidString),
+            (String(localized: "Flags"), inspection.flags.isEmpty ? nil : inspection.flags.joined(separator: ", ")),
+            (String(localized: "Encryption"), encryption),
+            (String(localized: "Signing Identifier"), inspection.signingIdentifier),
+            (String(localized: "Team Identifier"), inspection.teamIdentifier),
+        ]
+        return [
+            .fact(String(localized: "Type"), fileType(architecture.fileType)),
+            .fact(String(localized: "Signature"), architecture.isCodeSigned
+                ? (inspection.isAdHoc == true ? String(localized: "Ad hoc") : String(localized: "Signed"))
+                : String(localized: "None")),
+            .list(String(localized: "Linked Libraries"), architecture.linkedLibraries),
+            entitlementsRow,
+            .list(String(localized: "Runpaths"), inspection.runpaths),
+            .list(String(localized: "Load Commands"), inspection.loadCommands),
+            .list(String(localized: "Segments"), inspection.segments.map { segment in
+                [
+                    segment.name + " · " + segment.protections,
+                    String(localized: "Virtual Address") + ": " + String(format: "0x%llX", segment.virtualAddress)
+                        + " · " + FilePresentation.byteLabel(Int64(clamping: segment.virtualSize)),
+                    String(localized: "File Offset") + ": " + String(format: "0x%llX", segment.fileOffset)
+                        + " · " + FilePresentation.byteLabel(Int64(clamping: segment.fileSize)),
+                    String(localized: "Sections") + ": " + segment.sections.joined(separator: ", "),
+                ].joined(separator: "\n")
+            }),
+            .list(String(localized: "Details"), details.compactMap { label, value in value.map { "\(label): \($0)" } }),
+        ]
     }
 
     private static func displayValue(_ value: FilaFormats.PropertyListValue) -> PropertyListValue {
         switch value {
-        case let .boolean(value): .boolean(value)
-        case let .integer(value): .integer(value)
-        case let .real(value): .real(value)
-        case let .string(value): .string(value)
-        case let .date(value): .date(value)
-        case let .data(value): .data(value)
-        case let .array(values): .array(values.map(displayValue))
-        case let .dictionary(values):
-            .dictionary(values.keys.sorted().map { (key: $0, value: displayValue(values[$0]!)) })
+        case let .boolean(v): .boolean(v)
+        case let .integer(v): .integer(v)
+        case let .real(v): .real(v)
+        case let .string(v): .string(v)
+        case let .date(v): .date(v)
+        case let .data(v): .data(v)
+        case let .array(v): .array(v.map(displayValue))
+        case let .dictionary(v): .dictionary(v.keys.sorted().map { (key: $0, value: displayValue(v[$0]!)) })
         case let .unrepresentable(text): .readOnly(text)
         }
     }
@@ -300,28 +246,17 @@ final class MachOInspectorViewController: TabContentViewController {
 }
 
 extension MachOInspectorViewController: UITableViewDelegate {
-    func tableView(
-        _: UITableView,
-        contextMenuConfigurationForRowAt indexPath: IndexPath,
-        point _: CGPoint,
-    ) -> UIContextMenuConfiguration? {
+    func tableView(_: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point _: CGPoint) -> UIContextMenuConfiguration? {
         guard let item = dataSource.itemIdentifier(for: indexPath),
               case let .fact(_, value) = rows[item] else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            UIMenu(children: [
-                UIAction(title: String(localized: "Copy"), image: UIImage(systemName: "doc.on.doc")) { _ in
-                    UIPasteboard.general.string = value
-                },
-            ])
-        }
+        return copyContextMenu(value)
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
         switch rows[item] {
-        case .fact, nil:
-            break
+        case .fact, nil: break
         case let .entitlements(value):
             pushDetail(PropertyListEditorViewController(title: String(localized: "Entitlements"), value: value))
         case let .list(label, items):

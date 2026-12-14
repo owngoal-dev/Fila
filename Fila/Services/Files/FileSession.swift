@@ -1,48 +1,23 @@
+import FilaBackendKit
 import FilaClient
 import FilaFileOps
 import FilaLog
 import FilaProtocol
 import Foundation
 
-/// The app's shared file backend session over the local backend the modules
-/// registered at launch.
-///
-/// One link for the whole process, not one per screen: `jobEvents` is a single
-/// stream on the connection, a job outlives the screen that started it, and a
-/// second connection would give a second daemon-side listing budget for no gain.
 @MainActor
 final class FileSession {
     static let shared = FileSession()
 
-    /// The local backend from the registry, and the access behind it. With the
-    /// privileged module bundled this is its link, which chooses the daemon
-    /// or the in-process service at the handshake; without it, the local
-    /// module's own in-process access.
     let local: LocalFileBackend
     let link: any LocalFileAccess
-    /// The only way to open a terminal. Nil when no privileged module was
-    /// bundled — the terminal is then not offered at all.
     let terminalAccess: (any TerminalAccess)?
     private(set) lazy var operations = OperationCenter(session: self)
-
-    /// The handshake, once one has landed. Nil means it has not — which is
-    /// *connecting*, never a failure: `filad` is on-demand and a miss only
-    /// means launchd has not spawned it yet.
-    ///
-    /// The one fact that says the daemon has answered. The task below is not
-    /// that fact: it may be a forever wait still going round.
     private(set) var hello: LocalHello?
-
-    /// The prefix the daemon resolved for itself. Derived, so it cannot say
-    /// "connected" while `hello` says otherwise.
-    var installRoot: String? {
-        hello?.installRoot
-    }
 
     private var handshake: Task<LocalHello, Never>?
     private let temporaryIdentifier = UUID().uuidString
     private var temporaryPreparation: Task<URL, Error>?
-    /// Set once `temporaryPreparation` has succeeded.
     private var temporaryWorkspace: URL?
 
     private init() {
@@ -50,10 +25,6 @@ final class FileSession {
         if let backend = registry.backends.lazy.compactMap({ $0 as? LocalFileBackend }).first {
             local = backend
         } else {
-            // No local module bootstrapped. The app cannot browse without one,
-            // and hiding that would be worse than a browsable in-process
-            // fallback with the failure on record; discovery already logged
-            // why the module was refused.
             FilaLog.error("no local backend registered; file operations run in this process")
             local = LocalFileBackend(
                 access: LocalFileService(),
@@ -67,25 +38,12 @@ final class FileSession {
         catch { FilaLog.error("history policy not applied: \(error)") }
     }
 
-    /// Waits for a backend, retrying forever. It cannot throw on purpose:
-    /// there is nothing a user could do about a daemon that has not started, so
-    /// there is nothing to report.
-    ///
-    /// "Forever" is still forever on a device with `filad` installed — the loop
-    /// below is unchanged for that case. What ends it in the `.tipa`, the
-    /// `.ipa` and the simulator is `LocalFileAccess.hello()` answering with the
-    /// in-process backend instead of throwing, which it does only when no
-    /// daemon is installed to wait for. See the rule written out there.
     @discardableResult
     func ready() async -> LocalHello {
-        if let handshake {
-            return await handshake.value
-        }
+        if let handshake { return await handshake.value }
         let task = Task { () -> LocalHello in
             while true {
-                if let hello = await self.shakeHands() {
-                    return hello
-                }
+                if let hello = await self.shakeHands() { return hello }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
@@ -93,118 +51,56 @@ final class FileSession {
         return await task.value
     }
 
-    /// Waits for the daemon, but only for so long. Nil means it did not answer.
-    ///
-    /// The forever wait above is right for a screen: it can sit there saying
-    /// *Connecting…*, and there is nothing a user could do about a daemon
-    /// launchd has not spawned yet. A Shortcut has nobody watching it — it has
-    /// to answer, and answer wrongly at worst never — and in the sandboxed
-    /// `.ipa` and the simulator there is no daemon to wait for at all.
-    ///
-    /// It does not disturb a forever wait already running: both go through
-    /// `shakeHands`, so whichever gets an answer first is the one everything
-    /// after it sees.
     func ready(within seconds: Double) async -> LocalHello? {
-        // Already answered: no round trip, and above all no `await` on the
-        // handshake task, which may be the forever wait still going round —
-        // awaiting that is exactly the wait this exists to avoid.
-        if let hello {
-            return hello
-        }
+        if let hello { return hello }
         let deadline = Date().addingTimeInterval(seconds)
         repeat {
-            if let hello = await shakeHands() {
-                return hello
-            }
+            if let hello = await shakeHands() { return hello }
             try? await Task.sleep(nanoseconds: 250_000_000)
         } while Date() < deadline
         return nil
     }
 
-    /// One handshake attempt, and the only place its result is recorded.
     private func shakeHands() async -> LocalHello? {
         guard let answer = try? await link.hello() else {
-            // Never an error, however long it goes on: `filad` is on-demand and
-            // a miss only means launchd has not spawned it yet. Verbose because
-            // this is the whole record behind "it just says Connecting…", and
-            // it repeats once a second while that is true.
             FilaLog.verbose("daemon not up yet")
-            // A connection whose Mach service was never registered is dead for
-            // good, and the failed reply already dropped the one this hello
-            // was sent on — that one only. Dropping whatever is current here
-            // would cancel a link a concurrent handshake has just built.
             return nil
         }
         FilaLog.info(
             answer.isPrivileged
-                ? "daemon reached, protocol \(answer.protocolVersion),"
-                + " root \"\(answer.installRoot)\""
+                ? "daemon reached, protocol \(answer.protocolVersion), root \"\(answer.installRoot)\""
                 : "no daemon installed; file operations run in this process",
         )
-        // Recorded before returning, so it is set before *any* caller resumes:
-        // several may be waiting on one handshake and the order they wake in is
-        // unspecified.
         hello = answer
-        // The windows' tab lists load only from here on; their restoration
-        // window is measured from this moment, not from launch, because a
-        // daemon still being spawned can hold this up for longer than any
-        // window is given.
         BrowserTabStore.noteHandshake()
         local.handshakeLanded(answer)
-        // A bounded wait that got there first spares the forever wait a second
-        // round trip — and answers `ready()` immediately for everything after.
-        if handshake == nil {
-            handshake = Task { answer }
-        }
+        if handshake == nil { handshake = Task { answer } }
         return answer
     }
 
-    /// Every daemon call in the app goes through here.
-    ///
-    /// `retryOnDisconnect` is for reads and reads only. The daemon exits a few
-    /// seconds after its last client disconnects, so the first request after an
-    /// idle gap can come back `ECONNRESET` — but that means *the reply was
-    /// lost*, not that the work did not happen. Retrying a `startJob` would run
-    /// the copy twice, and retrying a `replaceItem` that already landed reports
-    /// a failed save for a file that saved. Asking again for a listing costs
-    /// nothing, so only those ask again.
+    /// `retryOnDisconnect` is for idempotent reads only: `ECONNRESET` may mean the reply was lost after work ran.
     func perform<T>(retryOnDisconnect: Bool = false, _ body: (any LocalFileAccess) async throws -> T) async throws -> T {
         await ready()
-        // One immediate resend covers the daemon that exited idle; the waits
-        // after it cover a daemon launchd is reloading — an upgrade with the
-        // app open — which has no Mach service for a moment, so a resend
-        // inside that moment fails the same way and a listing says "reset by
-        // peer" for a folder that is fine.
         var attempts = retryOnDisconnect ? 3 : 0
         while true {
             do {
                 return try await body(link)
             } catch let failure as FilaFailure where attempts > 0 && failure.systemError == ECONNRESET {
                 attempts -= 1
-                // Ordinary — the daemon exits when idle — but it is what stands
-                // between "the folder took a second to open" and a bug report.
                 FilaLog.info("read lost to a dropped link, \(attempts) retry(ies) left")
-                if attempts < 2 {
-                    try await Task.sleep(nanoseconds: 400_000_000)
-                }
+                if attempts < 2 { try await Task.sleep(nanoseconds: 400_000_000) }
             }
         }
     }
 
     // MARK: - Temporary Files
 
-    /// Each consumer owns one directory until its download, preview or share
-    /// finishes. The process workspace also catches leftovers after a crash.
     func makeTemporaryDirectory() async throws -> URL {
         try await prepareTemporaryFiles()
         try Task.checkCancellation()
         return try makeTemporaryDirectoryNow()
     }
 
-    /// The same, without waiting: a drop's files must be asked for before
-    /// `performDrop` returns. `EAGAIN` until launch has prepared the
-    /// workspace, which takes a moment at most; a preparation that failed is
-    /// started again, so the next attempt can succeed.
     func makeTemporaryDirectoryNow() throws -> URL {
         guard let workspace = temporaryWorkspace else {
             Task { try? await prepareTemporaryFiles() }
@@ -215,8 +111,6 @@ final class FileSession {
         return directory
     }
 
-    /// Called at launch as well as by consumers, so stale workspaces are
-    /// cleaned even when this launch never shares or downloads a file.
     @discardableResult
     func prepareTemporaryFiles() async throws -> URL {
         if temporaryPreparation == nil {
@@ -234,8 +128,6 @@ final class FileSession {
         return try await temporaryPreparation!.value
     }
 
-    /// Synchronous best effort for applicationWillTerminate. SIGKILL cannot
-    /// call this; the next workspace preparation removes old UUID directories.
     func cleanupTemporaryFiles() {
         temporaryPreparation?.cancel()
         temporaryWorkspace = nil
@@ -258,21 +150,16 @@ final class FileSession {
             throw FilaFailure(errno: errno, path: parent.path)
         }
         let details = try await link.details(of: parent.path)
-        // Never adopt an unknown directory or follow a replacement symlink.
+        // Refuse an unknown directory or replacement symlink.
         guard details.node.kind == .directory, details.node.ownerID == getuid(), details.node.mode & 0o777 == 0o700,
               URL(fileURLWithPath: details.path).standardizedFileURL.path == parent.standardizedFileURL.path
-        else {
-            throw FilaFailure(code: .notPermitted, systemError: EPERM, path: parent.path)
-        }
-        // Complete the listing before deleting. Only UUID process workspaces
-        // are ours; terminal configuration files in this parent are separate.
+        else { throw FilaFailure(code: .notPermitted, systemError: EPERM, path: parent.path) }
+
         let entries = try await DirectoryReader.entries(in: parent.path, session: self)
         try Task.checkCancellation()
         let stale = entries.filter { $0.kind == .directory && UUID(uuidString: $0.name) != nil }
             .map { parent.appendingPathComponent($0.name).path }
         if !stale.isEmpty {
-            // Leftovers from a run that was killed. Worth a line: it is the
-            // only sign the previous launch did not exit normally.
             FilaLog.info("sweeping \(stale.count) stale workspace(s) under \(parent.path)")
             await Self.removeStaleWorkspaces(stale)
         }
@@ -282,18 +169,7 @@ final class FileSession {
         return workspace
     }
 
-    /// Removed in this process, as the app's own user — never as root.
-    ///
-    /// Everything in a workspace was made by this app as that user, so
-    /// nothing in one needs more. The parent is checked once, by path, and a
-    /// process running as the same user could swap it for a symlink between
-    /// that check and the removal: as root the sweep would then delete
-    /// whatever directory the symlink named, here it can delete only what
-    /// that process could have deleted itself.
-    ///
-    /// A leftover that will not go is logged and left for the next launch.
-    /// It does not stop this launch from making its own workspace beside it,
-    /// and failing here would fail every share, download and drop for good.
+    // Swept in-process as the app user, never as root, to avoid TOCTOU symlink redirection.
     private nonisolated static func removeStaleWorkspaces(_ paths: [String]) async {
         await Task.detached(priority: .utility) {
             let operations = FileOperations(bootstrapRoot: "")
@@ -304,46 +180,82 @@ final class FileSession {
         }.value
     }
 
-    /// A failed publication still owns its adjacent temporary. Wait for the
-    /// delete result before returning the original failure to the caller.
     func discardTemporary(_ path: String) async {
         do {
-            let outcome = try await operations.awaitJob(
-                JobRequest(kind: .delete, sources: [path]),
-                kind: .delete,
-                subtitle: path,
-                feedback: .silent,
-            )
-            if outcome.code != .success, outcome.code != .notFound {
-                throw outcome
-            }
+            let outcome = try await operations.awaitJob(JobRequest(kind: .delete, sources: [path]), kind: .delete, subtitle: path, feedback: .silent)
+            if outcome.code != .success, outcome.code != .notFound { throw outcome }
         } catch { FilaLog.error("Temporary file cleanup failed at \(path): \(error)") }
     }
 
     // MARK: - Bytes
 
-    /// Reads at most `limit` bytes of a file through a descriptor the daemon
-    /// opened as root. The bytes never touch the daemon — see the descriptor
-    /// rule in `Documentation/Architecture.md`.
     func read(_ path: String, limit: Int) async throws -> Data {
         let descriptor = try await perform(retryOnDisconnect: true) { try await $0.open(path, flags: O_RDONLY) }
         return try await Task.detached { try DescriptorIO.readAndClose(descriptor, limit: limit) }.value
     }
 
-    /// Copies through a descriptor into the app's temporary workspace. The
-    /// consumer owns the returned file's parent directory until completion.
     func stage(_ path: String) async throws -> URL {
         let directory = try await makeTemporaryDirectory()
         let target = directory.appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent)
         do {
-            let descriptor = try await perform(retryOnDisconnect: true) {
-                try await $0.open(path, flags: O_RDONLY | O_NONBLOCK)
-            }
+            let descriptor = try await perform(retryOnDisconnect: true) { try await $0.open(path, flags: O_RDONLY | O_NONBLOCK) }
             try await DescriptorIO.blocking { try DescriptorIO.copyAndClose(descriptor, to: target, isCancelled: $0) }
             return target
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
         }
+    }
+
+    // MARK: - Local Preferences
+
+    var lastDirectoryPath: String { local.lastDirectory.map(local.absolutePath) ?? local.rootPath }
+    var favoritePaths: [String] { local.favorites.map(local.absolutePath) }
+    var showsHidden: Bool { local.showsHidden }
+    var sortKey: FileSortKey { local.sortKey }
+    var sortAscending: Bool { local.sortAscending }
+    var trashDirectory: String? { hello.map { local.trashDirectory(backend: $0.backend) } }
+
+    func setLastDirectory(_ path: String) {
+        if let location = local.servicePath(forAbsolute: path) { record("last directory") { try local.setLastDirectory(location) } }
+    }
+
+    func noteVisit(directory path: String) {
+        if let location = local.servicePath(forAbsolute: path) { record("visit") { try local.recordVisit(location) } }
+    }
+
+    func forgetVisit(_ path: String) {
+        if let location = local.servicePath(forAbsolute: path) { record("forget visit") { try local.forgetVisit(location) } }
+    }
+
+    func recentPaths(limit: Int) -> [String] {
+        Array(local.recents.prefix(limit).map { local.absolutePath($0.path) })
+    }
+
+    func isFavorite(_ path: String) -> Bool {
+        local.servicePath(forAbsolute: path).map(local.isFavorite) ?? false
+    }
+
+    func toggleFavorite(_ path: String) {
+        if let location = local.servicePath(forAbsolute: path) {
+            record("favorite") { try local.setFavorite(location, included: !local.isFavorite(location)) }
+        }
+    }
+
+    func setShowsHidden(_ shows: Bool) { record("hidden files") { try local.setShowsHidden(shows) } }
+
+    func setSort(key: FileSortKey, ascending: Bool) { record("sort") { try local.setSort(key: key, ascending: ascending) } }
+
+    func layout(for path: String) -> BrowserLayout {
+        local.servicePath(forAbsolute: path).map(local.layout(for:)) ?? .list
+    }
+
+    func setLayout(_ layout: BrowserLayout, for path: String) {
+        if let location = local.servicePath(forAbsolute: path) { record("layout") { try local.setLayout(layout, for: location) } }
+    }
+
+    private func record(_ what: String, _ change: () throws -> Void) {
+        do { try change() }
+        catch { FilaLog.error("\(what) not saved: \(error)") }
     }
 }

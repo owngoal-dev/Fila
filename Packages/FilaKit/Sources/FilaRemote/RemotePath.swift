@@ -1,106 +1,54 @@
 import FilaProtocol
 import Foundation
 
-/// The translation between a request target and a path on the device, and the
-/// only place in this package allowed to make one.
-///
-/// A URL path is written by whoever reached the port. The rule here is that it
-/// is taken apart *before* it is decoded, never after: split on `/` first, then
-/// percent-decode each component on its own. A server that decodes the whole
-/// string and splits afterwards turns `%2e%2e%2f` into `../` and hands the
-/// caller the parent directory; splitting first means an escaped separator can
-/// only ever become a character inside one name, which is also what it means.
-///
-/// `..` is then refused outright rather than resolved. Resolving is defensible
-/// and `FilaGuard.normalize` does it — but nothing a WebDAV client legitimately
-/// sends contains one, so refusing costs no functionality and leaves no lexical
-/// edge case to be clever about.
 public enum RemotePath {
-    /// The filesystem path a request target names, or nil when it names nothing
-    /// that may be served.
-    ///
-    /// `target` may be an origin-form path (`/var/mobile/x`) or the absolute
-    /// form macOS puts in a `Destination:` header
-    /// (`http://phone.local:8080/var/mobile/x`). Both end up here.
     public static func filesystemPath(for target: String, root: String) -> String? {
         guard let components = components(of: target) else { return nil }
         let base = root == "/" ? "" : root
         return components.isEmpty ? (base.isEmpty ? "/" : base) : base + "/" + components.joined(separator: "/")
     }
 
-    /// The path components of a request target, decoded and checked, or nil if
-    /// any of them is one this server refuses to look at.
+    // Split on raw UTF-8 '/' before percent-decoding so %2F / combining marks cannot traverse parents.
     static func components(of target: String) -> [String]? {
-        // Bytes throughout, as the kernel reads a path: "/" followed by a
-        // combining mark is one Character that is not "/", so a Character
-        // search misses that separator and a Character split hands
-        // `../\u{301}x` over as a single name.
         let slash = UInt8(ascii: "/")
         var text = Array(target.utf8)
-
-        // Query and fragment are not part of the name of a file — and they go
-        // first, so a URL carried in a query (`/a?ref=http://h/b`) is never
-        // mistaken for the target's own scheme and authority.
         if let cut = text.firstIndex(where: { $0 == UInt8(ascii: "?") || $0 == UInt8(ascii: "#") }) {
             text.removeSubrange(cut...)
         }
-        // Absolute form, only where a scheme can be: an origin-form target
-        // starts with its path. Everything up to the third slash is scheme and
-        // authority; an authority with no path at all is the collection root.
         if text.first != slash, let scheme = index(of: Array("://".utf8), in: text) {
             let rest = text[(scheme + 3)...]
             guard let start = rest.firstIndex(of: slash) else { return [] }
             text = Array(rest[start...])
         }
         guard text.first == slash else { return nil }
-
         var result: [String] = []
         for raw in text.split(separator: slash, omittingEmptySubsequences: true) {
-            guard let name = String(decoding: raw, as: UTF8.self).removingPercentEncoding else { return nil }
-            // `.` and `..` never name a file, `/` cannot be in one, and a NUL
-            // truncates every path the C library will later be handed.
-            guard FilaGuard.isComponent(name) else { return nil }
+            guard let name = String(decoding: raw, as: UTF8.self).removingPercentEncoding,
+                  FilaGuard.isComponent(name) else { return nil }
             result.append(name)
         }
         return result
     }
 
-    /// Where `pattern` first occurs in `bytes`.
     private static func index(of pattern: [UInt8], in bytes: [UInt8]) -> Int? {
         guard bytes.count >= pattern.count else { return nil }
         return (0 ... bytes.count - pattern.count).first { bytes[$0 ..< $0 + pattern.count].elementsEqual(pattern) }
     }
 
-    /// The `href` a `PROPFIND` reports for a path, percent-encoded.
-    ///
-    /// A collection's href ends in a slash. Finder tolerates it missing; other
-    /// clients do not, and the specification is unambiguous.
     public static func href(for path: String, root: String, isCollection: Bool) -> String {
         let base = root == "/" ? "" : root
-        // Bytes throughout, as `components(of:)` reads the href back: a
-        // Character split would glue "/" plus a combining mark into one name
-        // and escape that slash as `%2F`, an href the server then refuses.
         var remainder = path.utf8[...]
-        if !base.isEmpty, remainder.starts(with: base.utf8) {
-            remainder = remainder.dropFirst(base.utf8.count)
-        }
-        let encoded = remainder
-            .split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: true)
+        if !base.isEmpty, remainder.starts(with: base.utf8) { remainder = remainder.dropFirst(base.utf8.count) }
+        let encoded = remainder.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: true)
             .map { escape(String(decoding: $0, as: UTF8.self)) }
             .joined(separator: "/")
         let href = "/" + encoded
         return isCollection && href != "/" ? href + "/" : href
     }
 
-    /// One path component, percent-encoded for a URL path.
-    ///
-    /// Spelled as an allow-list rather than `addingPercentEncoding(withAllowed:
-    /// .urlPathAllowed)`, which permits `/` — the one character that must not
-    /// survive here, because a file really can be named with one on some
-    /// filesystems and it would silently become a directory boundary.
     static func escape(_ component: some StringProtocol) -> String {
         var out = ""
-        for byte in Array(component.utf8) {
+        for byte in component.utf8 {
             switch byte {
             case UInt8(ascii: "A") ... UInt8(ascii: "Z"),
                  UInt8(ascii: "a") ... UInt8(ascii: "z"),
@@ -114,16 +62,10 @@ public enum RemotePath {
         return out
     }
 
-    /// `directory + "/" + name`, without the double slash at the volume root.
     public static func join(_ directory: String, _ name: String) -> String {
         directory == "/" ? "/" + name : directory + "/" + name
     }
 
-    public static func parent(of path: String) -> String {
-        (path as NSString).deletingLastPathComponent
-    }
-
-    public static func name(of path: String) -> String {
-        (path as NSString).lastPathComponent
-    }
+    public static func parent(of path: String) -> String { (path as NSString).deletingLastPathComponent }
+    public static func name(of path: String) -> String { (path as NSString).lastPathComponent }
 }

@@ -2,21 +2,14 @@ import FilaCore
 import Then
 import UIKit
 
-/// One app: its artwork and identity, what the installation database says
-/// about it, and its containers. A container row pushes a browser, so Back
-/// returns here and then to the list.
 final class ApplicationDetailViewController: TabContentTableViewController, TabContentDecorationSource {
     private let app: InstalledApp
     private let backend: ApplicationBackend
     private let root: PathBarView.Crumb
-    private var bundle: Bundle {
-        ApplicationBackend.bundle
-    }
+    private var bundle: Bundle { ApplicationBackend.bundle }
 
     private enum Section: Int { case header, details }
 
-    /// `root` is the list's own crumb; this screen draws it first and pops
-    /// back to the list from it.
     init(app: InstalledApp, backend: ApplicationBackend, root: PathBarView.Crumb) {
         self.app = app
         self.backend = backend
@@ -26,27 +19,19 @@ final class ApplicationDetailViewController: TabContentTableViewController, TabC
         trailingNavigationItems = [UIBarButtonItem(
             title: String(localized: "Open", bundle: bundle),
             primaryAction: UIAction { [bundle] _ in
-                if !ApplicationCatalog.open(app) {
-                    BackendScreens.shell?.alert(
-                        title: String(localized: "Unable to Open App", bundle: bundle),
-                        message: String(
-                            localized: "iOS could not open this app. It may be unavailable or may not have an interface.",
-                            bundle: bundle,
-                        ),
-                    )
-                }
+                guard !ApplicationCatalog.open(app) else { return }
+                BackendScreens.shell?.alert(
+                    title: String(localized: "Unable to Open App", bundle: bundle),
+                    message: String(localized: "iOS could not open this app. It may be unavailable or may not have an interface.", bundle: bundle),
+                )
             },
         )]
     }
 
-    // MARK: - Decoration
-
-    /// The catalogue, then this app with its artwork.
     func decorationCrumbs(for _: TabContentViewController) -> [PathBarView.Crumb] {
         [root, PathBarView.Crumb(title: app.name, target: app.bundleIdentifier, icon: icon)]
     }
 
-    /// The only earlier crumb is the list.
     func tabContent(_: TabContentViewController, didSelectDecorationCrumb _: PathBarView.Crumb) {
         guard let navigation = navigationController,
               let list = navigation.viewControllers.last(where: { $0 is ApplicationListViewController }) else { return }
@@ -81,16 +66,10 @@ final class ApplicationDetailViewController: TabContentTableViewController, TabC
         ApplicationArtworkCache.shared.cachedIcon(for: app.bundleIdentifier) ?? ApplicationArtworkCache.shared.placeholder
     }
 
-    override func numberOfSections(in _: UITableView) -> Int {
-        2 + app.locations.count
-    }
+    override func numberOfSections(in _: UITableView) -> Int { 2 + app.locations.count }
 
     override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
-        switch Section(rawValue: section) {
-        case .header: 1
-        case .details: app.details.count
-        case nil: 1
-        }
+        Section(rawValue: section) == .details ? app.details.count : 1
     }
 
     func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
@@ -102,8 +81,7 @@ final class ApplicationDetailViewController: TabContentTableViewController, TabC
     }
 
     func tableView(_: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard section >= 2 else { return nil }
-        return app.locations[section - 2].path
+        section >= 2 ? app.locations[section - 2].path : nil
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -135,15 +113,12 @@ final class ApplicationDetailViewController: TabContentTableViewController, TabC
                     $0.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
                 }
             case nil:
-                let location = app.locations[indexPath.section - 2]
+                let iconSize = CGSize(width: FilaUI.IconSize.file, height: FilaUI.IconSize.file)
                 $0.contentConfiguration = UIListContentConfiguration.subtitleCell().with {
-                    $0.text = Self.title(of: location)
+                    $0.text = Self.title(of: app.locations[indexPath.section - 2])
                     $0.image = icon
-                    $0.imageProperties.maximumSize = CGSize(width: FilaUI.IconSize.file, height: FilaUI.IconSize.file)
-                    $0.imageProperties.reservedLayoutSize = CGSize(
-                        width: FilaUI.IconSize.file,
-                        height: FilaUI.IconSize.file,
-                    )
+                    $0.imageProperties.maximumSize = iconSize
+                    $0.imageProperties.reservedLayoutSize = iconSize
                     $0.textProperties.numberOfLines = 0
                 }
                 $0.selectionStyle = .default
@@ -155,22 +130,14 @@ final class ApplicationDetailViewController: TabContentTableViewController, TabC
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard indexPath.section >= 2 else { return }
-        let path = app.locations[indexPath.section - 2].path
-        guard let location = backend.local.servicePath(forAbsolute: path),
-              let browser = BackendScreens.shell?.browser(
-                  for: BackendLocation(backend: backend.local.id, item: location.description),
-              ) else { return }
+        guard indexPath.section >= 2,
+              let location = backend.local.servicePath(forAbsolute: app.locations[indexPath.section - 2].path),
+              let browser = BackendScreens.shell?.browser(for: BackendLocation(backend: backend.local.id, item: location.description))
+        else { return }
         navigationController?.pushViewController(browser, animated: true)
     }
 
-    /// Every row's fact is copyable; the identifier and the paths are what
-    /// people came to fetch.
-    func tableView(
-        _: UITableView,
-        contextMenuConfigurationForRowAt indexPath: IndexPath,
-        point _: CGPoint,
-    ) -> UIContextMenuConfiguration? {
+    func tableView(_: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point _: CGPoint) -> UIContextMenuConfiguration? {
         let (title, text): (String, String) = switch Section(rawValue: indexPath.section) {
         case .header: (String(localized: "Copy Bundle Identifier", bundle: bundle), app.bundleIdentifier)
         case .details: (String(localized: "Copy", bundle: bundle), app.details[indexPath.row].value)

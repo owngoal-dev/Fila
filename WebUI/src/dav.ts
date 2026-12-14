@@ -1,8 +1,5 @@
 import { t } from './i18n';
 
-/// The WebDAV client side. Every path handled here is an encoded, origin-relative
-/// pathname; folders end in `/`. Nothing else in the UI builds a URL.
-
 export interface Item {
   path: string;
   name: string;
@@ -20,26 +17,19 @@ export function canonical(raw: string, directory: boolean): string {
   if (u.origin !== location.origin || u.username || u.password || u.search || u.hash) {
     throw new DavError(t('invalidListing'));
   }
-  const parts = u.pathname
-    .split('/')
-    .filter(Boolean)
-    .map((p) => {
-      const decoded = decodeURIComponent(p);
-      if (decoded.includes('/') || decoded.includes('\0') || decoded === '.' || decoded === '..') {
-        throw new DavError(t('invalidListing'));
-      }
-      return encodeURIComponent(decoded);
-    });
+  const parts = u.pathname.split('/').filter(Boolean).map((p) => {
+    const decoded = decodeURIComponent(p);
+    if (decoded.includes('/') || decoded.includes('\0') || decoded === '.' || decoded === '..') {
+      throw new DavError(t('invalidListing'));
+    }
+    return encodeURIComponent(decoded);
+  });
   return '/' + parts.join('/') + (directory && parts.length ? '/' : '');
 }
 
-export function folder(path: string): string {
-  return path === '/' ? '/' : path.replace(/\/$/, '') + '/';
-}
+export const folder = (path: string) => (path === '/' ? '/' : path.replace(/\/$/, '') + '/');
 
-export function display(path: string): string {
-  return path.split('/').map(decodeURIComponent).join('/');
-}
+export const display = (path: string) => path.split('/').map(decodeURIComponent).join('/');
 
 export function parent(path: string): string {
   const parts = path.split('/').filter(Boolean);
@@ -60,12 +50,7 @@ export function child(path: string, name: string, isFolder = false): string {
 
 function errorFor(status: number): DavError {
   const known: Record<number, string> = {
-    403: t('denied'),
-    404: t('notfound'),
-    409: t('conflict'),
-    412: t('conflict'),
-    423: t('locked'),
-    507: t('space'),
+    403: t('denied'), 404: t('notfound'), 409: t('conflict'), 412: t('conflict'), 423: t('locked'), 507: t('space'),
   };
   const e = new DavError(known[status] || t('failed'));
   e.status = status;
@@ -93,7 +78,7 @@ export async function request(
     throw new DavError(t('network'));
   }
   if (!response.ok) throw errorFor(response.status);
-  // 202 and a non-PROPFIND 207 both mean "accepted, outcome unknown".
+  // 202 and non-PROPFIND 207 both mean "accepted, outcome unknown".
   if (response.status === 202 || (response.status === 207 && method !== 'PROPFIND')) {
     throw new DavError(t('uncertain'));
   }
@@ -126,8 +111,6 @@ export async function list(path: string, signal?: AbortSignal): Promise<Item[]> 
     });
   }
   return items.sort(
-    (a, b) =>
-      Number(b.isFolder) - Number(a.isFolder) ||
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+    (a, b) => Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
   );
 }

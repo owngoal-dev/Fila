@@ -2,19 +2,9 @@ import AlertController
 import FilaCore
 import UIKit
 
-/// Add or edit one WebDAV server.
-///
-/// The server is one address, typed whole — the way Alist, Nextcloud and a
-/// NAS all print it — then an optional account and a name. Save connects
-/// first: a wrong password or an address that is not a WebDAV folder is an
-/// ordinary card with the reason, and the server can still be saved
-/// unreached. Editing the address of a saved profile makes a new backend:
-/// bookmarks are paths on a filesystem, and this is another one.
 final class WebDAVConnectionViewController: UITableViewController {
     private enum Section: Int, CaseIterable {
-        case server
-        case account
-        case name
+        case server, account, name
 
         var title: String {
             let bundle = WebDAVBackend.bundle
@@ -34,13 +24,8 @@ final class WebDAVConnectionViewController: UITableViewController {
         }
     }
 
-    private enum Row: Hashable {
-        case address
-        case username, password
-        case name
-    }
+    private enum Row: Hashable { case address, username, password, name }
 
-    /// An address, not a sentence: the same in every language.
     private static let exampleAddress = "http://192.168.1.2:5244/dav"
 
     private let module: FilaWebDAVModule
@@ -50,9 +35,7 @@ final class WebDAVConnectionViewController: UITableViewController {
     private var password: String??
     private var isStoredPasswordPresent = false
     private var work: Task<Void, Never>?
-    private var bundle: Bundle {
-        WebDAVBackend.bundle
-    }
+    private var bundle: Bundle { WebDAVBackend.bundle }
 
     init(module: FilaWebDAVModule, existing: WebDAVBackend?) {
         self.module = module
@@ -69,22 +52,16 @@ final class WebDAVConnectionViewController: UITableViewController {
         navigationItem.leftBarButtonItem?.accessibilityLabel = String(localized: "Cancel", bundle: bundle)
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             primaryAction: UIAction(title: String(localized: "Save", bundle: bundle)) { [weak self] _ in self?.save() },
-        ).then {
-            $0.style = .done
-        }
-        if let existing, let store = module.profileStore {
+        ).then { $0.style = .done }
+        if let existing, let store = module.store {
             isStoredPasswordPresent = (try? store.password(for: existing.profile)) != nil
         }
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("not supported")
-    }
+    required init?(coder _: NSCoder) { fatalError("not supported") }
 
-    deinit {
-        work?.cancel()
-    }
+    deinit { work?.cancel() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -99,10 +76,6 @@ final class WebDAVConnectionViewController: UITableViewController {
 
     // MARK: - Rows
 
-    private func row(at indexPath: IndexPath) -> Row {
-        Section(rawValue: indexPath.section)!.rows[indexPath.row]
-    }
-
     private func fieldCell(for row: Row) -> FormFieldCell? {
         for section in Section.allCases {
             if let index = section.rows.firstIndex(of: row) {
@@ -112,9 +85,7 @@ final class WebDAVConnectionViewController: UITableViewController {
         return nil
     }
 
-    override func numberOfSections(in _: UITableView) -> Int {
-        Section.allCases.count
-    }
+    override func numberOfSections(in _: UITableView) -> Int { Section.allCases.count }
 
     override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         Section(rawValue: section)!.rows.count
@@ -138,17 +109,14 @@ final class WebDAVConnectionViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let row = row(at: indexPath)
+        let row = Section(rawValue: indexPath.section)!.rows[indexPath.row]
         let cell = tableView.dequeueReusableCell(withIdentifier: "field", for: indexPath) as! FormFieldCell
-        cell.configure(field(for: row)) { [weak self] text in
-            self?.apply(text, to: row)
-        }
+        cell.configure(field(for: row)) { [weak self] in self?.apply($0, to: row) }
         return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        // Tapping the row's title focuses its field.
         (tableView.cellForRow(at: indexPath) as? FormFieldCell)?.beginEditing()
     }
 
@@ -157,33 +125,15 @@ final class WebDAVConnectionViewController: UITableViewController {
     private func field(for row: Row) -> FormFieldCell.Configuration {
         switch row {
         case .address:
-            return .init(
-                title: String(localized: "Address", bundle: bundle),
-                placeholder: Self.exampleAddress,
-                text: profile.address,
-                keyboard: .URL,
-            )
+            return .init(title: String(localized: "Address", bundle: bundle), placeholder: Self.exampleAddress, text: profile.address, keyboard: .URL)
         case .username:
-            return .init(
-                title: String(localized: "User Name", bundle: bundle),
-                placeholder: String(localized: "Optional", bundle: bundle),
-                text: profile.username ?? "",
-            )
+            return .init(title: String(localized: "User Name", bundle: bundle), placeholder: String(localized: "Optional", bundle: bundle), text: profile.username ?? "")
         case .password:
-            let stored: Bool = switch password {
-            case .none: isStoredPasswordPresent
-            case .some: false
-            }
-            let typed: String = switch password {
-            case let .some(.some(value)): value
-            default: ""
-            }
+            let stored = password == nil && isStoredPasswordPresent
             return .init(
                 title: String(localized: "Password", bundle: bundle),
-                // A stored password is never shown, not even as dots in the
-                // field: the dots are a placeholder, and typing replaces it.
                 placeholder: stored ? "••••••••" : String(localized: "Optional", bundle: bundle),
-                text: typed,
+                text: (password ?? nil) ?? "",
                 isSecure: true,
             )
         case .name:
@@ -200,17 +150,11 @@ final class WebDAVConnectionViewController: UITableViewController {
         switch row {
         case .address:
             profile.address = trimmed
-            // The Name row's placeholder follows the host while no name is
-            // typed, changed in place without a reload per key.
-            if profile.name.isEmpty {
-                fieldCell(for: .name)?.setPlaceholder(field(for: .name).placeholder)
-            }
+            if profile.name.isEmpty { fieldCell(for: .name)?.setPlaceholder(field(for: .name).placeholder) }
         case .username:
             profile.username = trimmed.isEmpty ? nil : trimmed
         case .password:
             password = .some(text.isEmpty ? nil : text)
-            // A field emptied after typing means "no password": the dots
-            // that stood for the stored one must go.
             fieldCell(for: .password)?.setPlaceholder(field(for: .password).placeholder)
         case .name:
             profile.name = trimmed
@@ -218,16 +162,10 @@ final class WebDAVConnectionViewController: UITableViewController {
         refreshSaveButton()
     }
 
-    /// The password a connection made from this form uses: the edited one,
-    /// else what is stored for the profile being edited.
     private func passwordForConnecting() -> String? {
-        if profile.username == nil {
-            return nil
-        }
-        switch password {
-        case let .some(value): return value
-        case .none: return existing.flatMap { try? module.profileStore?.password(for: $0.profile) } ?? nil
-        }
+        guard profile.username != nil else { return nil }
+        if let edited = password { return edited }
+        return existing.flatMap { try? module.store?.password(for: $0.profile) } ?? nil
     }
 
     // MARK: - Saving
@@ -235,17 +173,13 @@ final class WebDAVConnectionViewController: UITableViewController {
     private func save() {
         view.endEditing(true)
         guard profile.validationFailure == nil else { return }
-        // A profile pointed elsewhere is a new entry with its own identity.
         var saving = profile
-        if let existing, !existing.profile.namesSameServer(as: saving) {
-            saving.id = UUID()
-        }
+        if let existing, !existing.profile.namesSameServer(as: saving) { saving.id = UUID() }
         let candidatePassword = passwordForConnecting()
         work?.cancel()
         work = Task { @MainActor [weak self] in
             guard let self, let shell = BackendScreens.shell,
-                  let probe = WebDAVFileService(profile: saving, password: candidatePassword, requestTimeout: 15)
-            else { return }
+                  let probe = WebDAVFileService(profile: saving, password: candidatePassword, requestTimeout: 15) else { return }
             do {
                 try await shell.withProgress(
                     title: String(localized: "Connecting…", bundle: bundle),
@@ -253,8 +187,7 @@ final class WebDAVConnectionViewController: UITableViewController {
                     cancellable: true,
                     from: self,
                 ) { _ in
-                    let root = try await probe.details(.root)
-                    guard root.kind == .directory else { throw WebDAVError.notWebDAV }
+                    guard try await probe.details(.root).kind == .directory else { throw WebDAVError.notWebDAV }
                 }
                 await probe.disconnect()
                 guard !Task.isCancelled else { return }
@@ -272,34 +205,20 @@ final class WebDAVConnectionViewController: UITableViewController {
         let bundle = bundle
         let alert = AlertViewController(
             title: .init(String(localized: "Unable to Connect", bundle: bundle)),
-            message: .init(
-                String(
-                    localized: "\(reason)\n\nSave the server anyway? It can be opened later when it is reachable.",
-                    bundle: bundle,
-                ),
-            ),
+            message: .init(String(localized: "\(reason)\n\nSave the server anyway? It can be opened later when it is reachable.", bundle: bundle)),
         ) { [weak self] context in
-            context.addAction(title: .init(String(localized: "Cancel", bundle: bundle))) {
-                context.dispose()
-            }
+            context.addAction(title: .init(String(localized: "Cancel", bundle: bundle))) { context.dispose() }
             context.addAction(title: .init(String(localized: "Save Anyway", bundle: bundle)), attribute: .accent) {
-                context.dispose {
-                    Task { @MainActor in await self?.commit(saving) }
-                }
+                context.dispose { Task { @MainActor in await self?.commit(saving) } }
             }
         }
         present(alert, animated: true)
     }
 
-    /// The password to store with `saving`: an edit keeps the stored one
-    /// unless the field was touched; a new identity copies what the old
-    /// profile had, so a server moved to another address keeps its account.
     private func passwordToStore(for saving: WebDAVProfile) -> String?? {
-        if saving.username == nil {
-            return .some(nil)
-        }
+        if saving.username == nil { return .some(nil) }
         if let existing, existing.profile.id != saving.id, password == nil {
-            return .some(try? module.profileStore?.password(for: existing.profile) ?? nil)
+            return .some(try? module.store?.password(for: existing.profile) ?? nil)
         }
         return password
     }

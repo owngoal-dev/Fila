@@ -1,20 +1,56 @@
+import Darwin
 import FilaCore
+import ObjectiveC
 import UIKit
 
-/// System-rendered application artwork, cached, for every row that shows
-/// an app.
+@objc private protocol SystemIcon {
+    init?(bundleIdentifier: String)
+    func prepareImage(forDescriptor descriptor: AnyObject) -> NSObject?
+}
+
+@objc private protocol SystemIconDescriptor {
+    init?(size: CGSize, scale: CGFloat)
+    var shouldApplyMask: Bool { get set }
+}
+
+@objc private protocol SystemIconImage {
+    var cgImage: CGImage? { get }
+    @objc(CGImage) var legacyCGImage: CGImage? { get }
+}
+
+private enum ApplicationIconRenderer {
+    // Keep IconServices loaded for the lifetime of its Objective-C objects.
+    private static let isAvailable = dlopen("/System/Library/PrivateFrameworks/IconServices.framework/IconServices", RTLD_NOW) != nil
+
+    static func image(for identifier: String, scale: CGFloat) -> UIImage? {
+        autoreleasepool {
+            guard isAvailable,
+                  let iconClass = NSClassFromString("ISIcon"),
+                  let descriptorClass = NSClassFromString("ISImageDescriptor"),
+                  let icon = unsafeBitCast(iconClass, to: SystemIcon.Type.self).init(bundleIdentifier: identifier),
+                  let descriptor = unsafeBitCast(descriptorClass, to: SystemIconDescriptor.Type.self)
+                  .init(size: CGSize(width: 60, height: 60), scale: scale) else { return nil }
+            descriptor.shouldApplyMask = true
+            guard let rendered = icon.prepareImage(forDescriptor: descriptor) else { return nil }
+            let image = unsafeBitCast(rendered, to: SystemIconImage.self)
+            let cgImage: CGImage? = if rendered.responds(to: #selector(getter: SystemIconImage.cgImage)) {
+                image.cgImage
+            } else if rendered.responds(to: #selector(getter: SystemIconImage.legacyCGImage)) {
+                image.legacyCGImage
+            } else {
+                nil
+            }
+            return cgImage.map { UIImage(cgImage: $0, scale: scale, orientation: .up).withRenderingMode(.alwaysOriginal) }
+        }
+    }
+}
+
 @MainActor
 final class ApplicationArtworkCache: ApplicationArtwork {
     static let shared = ApplicationArtworkCache()
 
-    private let icons: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 256
-        return cache
-    }()
+    private let icons = NSCache<NSString, UIImage>().then { $0.countLimit = 256 }
 
-    /// What a row shows for an app with no artwork, and while artwork loads:
-    /// the app's generic application artwork, never a glyph.
     var placeholder: UIImage? {
         BackendScreens.shell?.fileIcon(named: "Application.app", isDirectory: true)
     }
@@ -24,30 +60,20 @@ final class ApplicationArtworkCache: ApplicationArtwork {
         return icons.object(forKey: identifier as NSString)
     }
 
-    /// Fetched off the main actor so IconServices' cache lookup and
-    /// rendering do not stall scrolling.
     func icon(for identifier: String?) async -> UIImage? {
         guard let identifier else { return placeholder }
-        if let image = icons.object(forKey: identifier as NSString) {
-            return image
-        }
+        if let image = icons.object(forKey: identifier as NSString) { return image }
         let scale = Self.displayScale
         let image = await Task.detached(priority: .userInitiated) {
             ApplicationIconRenderer.image(for: identifier, scale: scale)
         }.value
-        if let image {
-            icons.setObject(image, forKey: identifier as NSString)
-        }
+        if let image { icons.setObject(image, forKey: identifier as NSString) }
         return image ?? placeholder
     }
 
-    /// The density of the display the app is on now, read from its scene when
-    /// artwork is drawn. `UIScreen.main` names one fixed screen, which on a
-    /// device with an inner and an outer display need not be the one in use.
     private static var displayScale: CGFloat {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        let scale = scene?.traitCollection.displayScale ?? UITraitCollection.current.displayScale
-        return max(scale, 1)
+        return max(scene?.traitCollection.displayScale ?? UITraitCollection.current.displayScale, 1)
     }
 }

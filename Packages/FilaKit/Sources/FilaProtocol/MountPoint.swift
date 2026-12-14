@@ -1,4 +1,3 @@
-/// One entry in the backend's kernel mount table. No file contents or guessed paths.
 public struct MountPoint: Sendable, Hashable {
     public var path: String
     public var device: String

@@ -2,21 +2,14 @@
     import Foundation
     import XPC
 
-    // MARK: - Failure
-
     public extension FilaFailure {
         func encode(into reply: xpc_object_t) {
             xpc_dictionary_set_int64(reply, FilaWireKey.code, code.rawValue)
             xpc_dictionary_set_int64(reply, FilaWireKey.errno, Int64(systemError))
-            if let path {
-                xpc_dictionary_set_string(reply, FilaWireKey.path, path)
-            }
-            if let reason {
-                xpc_dictionary_set_string(reply, FilaWireKey.failureReason, reason.rawValue)
-            }
+            if let path { xpc_dictionary_set_string(reply, FilaWireKey.path, path) }
+            if let reason { xpc_dictionary_set_string(reply, FilaWireKey.failureReason, reason.rawValue) }
         }
 
-        /// The failure a reply carries, or nil when it says `.success`.
         static func decode(_ reply: xpc_object_t) -> FilaFailure? {
             let code = FilaReplyCode(rawValue: xpc_dictionary_get_int64(reply, FilaWireKey.code)) ?? .operationFailed
             guard code != .success else { return nil }

@@ -2,21 +2,13 @@
     import Foundation
     import XPC
 
-    // MARK: - ArchiveOptions
-
     public extension ArchiveOptions {
-        /// Beside the job's own fields, like a search query and for the same
-        /// reason: a job carries at most one.
         func encode(into request: xpc_object_t) {
             xpc_dictionary_set_string(request, FilaWireKey.archiveFormat, format.rawValue)
             xpc_dictionary_set_string(request, FilaWireKey.zipCompression, zipCompression.rawValue)
             xpc_dictionary_set_string(request, FilaWireKey.zipEncryption, encryption.rawValue)
-            if let password {
-                xpc_dictionary_set_string(request, FilaWireKey.archivePassword, password)
-            }
-            if let organizeExtraction {
-                xpc_dictionary_set_bool(request, FilaWireKey.archiveOrganizeExtraction, organizeExtraction)
-            }
+            if let password { xpc_dictionary_set_string(request, FilaWireKey.archivePassword, password) }
+            if let organizeExtraction { xpc_dictionary_set_bool(request, FilaWireKey.archiveOrganizeExtraction, organizeExtraction) }
             guard let members else { return }
             let array = xpc_array_create(nil, 0)
             for member in members {
@@ -28,8 +20,6 @@
             xpc_dictionary_set_value(request, FilaWireKey.archiveMembers, array)
         }
 
-        /// Nil when the request carries no archive options, which is every job
-        /// but a compress or an extract.
         init?(decoding request: xpc_object_t) {
             guard let rawFormat = xpc_dictionary_get_string(request, FilaWireKey.archiveFormat),
                   let format = ArchiveFormat(rawValue: String(cString: rawFormat)),
@@ -42,9 +32,7 @@
                 var selected: [ArchiveSelection] = []
                 for index in 0 ..< xpc_array_get_count(array) {
                     let entry = xpc_array_get_value(array, index)
-                    // A dictionary accessor on anything else is API misuse, and
-                    // libxpc answers that by killing the process — here, the
-                    // root daemon and every job in it.
+                    // libxpc aborts on dictionary accessors for non-dictionaries.
                     guard xpc_get_type(entry) == FilaXPC.typeDictionary,
                           let path = xpc_dictionary_get_string(entry, FilaWireKey.memberPath) else { return nil }
                     selected.append(ArchiveSelection(

@@ -5,54 +5,9 @@ import SnapKit
 import Then
 import UIKit
 
-/// The log screen: both processes on one timeline.
-///
-/// Load it, then show it — pushed onto a stack, or presented wrapped from
-/// anywhere; it brings its own Close button only when it is presented:
-///
-///     let log = LogViewController()
-///     await log.loadEverything()
-///     presentAsSheet(UINavigationController(rootViewController: log))
-///
-/// It needs nothing passed in; it reads `FilaLog`'s ring for the app's lines
-/// and polls `filad` for its own. Shown without `loadEverything()` it is
-/// empty until the first poll, a second later.
-///
-/// The app's lines and the daemon's are merged by timestamp rather than shown
-/// in two tabs, because the interesting sequence is a request and the daemon's
-/// handling of it, in order — "the app asked to delete this, the guard refused
-/// it" is one story and a source picker cuts it in half. The tag on each row
-/// says whose line it is.
-///
-/// ## Why it stays fast with a full buffer
-///
-/// A collection view with a diffable data source, and two decisions that keep
-/// that combination from being the wrong one for a log:
-///
-/// - **Rows fit their text, up to three message lines.** A short message does
-///   not reserve empty lines. Longer entries open in a selectable detail page;
-///   bounded previews keep a large diagnostic payload out of row layout.
-/// - **Applies are batched, never per line.** Lines arrive continuously —
-///   verbose writes one per XPC round trip — and a snapshot per line would
-///   melt. Everything lands through `refresh()`, which runs once a second, so
-///   a snapshot covers a second's worth however many lines that was.
-///
-/// The item type is the record itself: `sequence` is unique per process and
-/// `source` separates the two, so identity is stable and never derived from a
-/// row index. Eviction — the ring's, and this screen's own cap — is a delete
-/// at the front, which is the diff a diffable data source is best at.
 final class LogViewController: UIViewController {
-    /// How many rows are kept. The app's own lines are already bounded by
-    /// `FilaLog`'s ring; this bounds what accumulates from the daemon over a
-    /// long session, so leaving the screen open during a big verbose copy
-    /// cannot grow without limit.
     private static let maximumRowCount = 20000
-
     private static let pollInterval: TimeInterval = 1
-
-    /// How long a poll waits for the daemon. Long enough for a daemon that is
-    /// up to answer, short enough that a tap on the row never reads as dead:
-    /// a daemon still spawning is caught by a later poll instead.
     private static let daemonPatience: UInt64 = 300_000_000
 
     private typealias DaemonAnswer = (records: [FilaLog.Record], dropped: UInt64)
@@ -63,37 +18,21 @@ final class LogViewController: UIViewController {
 
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, FilaLog.Record>!
-
-    /// Everything held, oldest first. Merged from two sources, so it is sorted
-    /// rather than appended in place.
     private var records: [FilaLog.Record] = []
-    /// What the snapshot carries: `records` after the level, process and text
-    /// filters. A filter change is a snapshot swap, not a reload.
     private var visible: [FilaLog.Record] = []
-
     private var appCursor: UInt64 = 0
     private var daemonCursor: UInt64 = 0
     private var daemonDropped: UInt64 = 0
-
     private var sourceFilter: FilaLog.Source?
     private var searchText = ""
-
-    /// True while the list is parked at the bottom, which is where a log wants
-    /// to be. A scroll upwards turns it off — otherwise reading anything older
-    /// than a second is impossible — and the Newest button turns it back on.
     private var isFollowing = true
+    private var scrollsToNewestOnLayout = false
     private var timer: Timer?
     private var isFetching = false
-    /// The daemon fetch, which outlives the poll that started it while
-    /// `filad` is not answering. See `daemonAnswer(within:)`.
     private var isDaemonFetchInFlight = false
-    /// What that fetch brought back and no poll has collected yet;
-    /// `.some(nil)` is a fetch that failed.
     private var daemonArrival: DaemonAnswer??
     private var daemonWaiter: (token: UInt64, continuation: CheckedContinuation<Void, Never>)?
     private var daemonWaitCount: UInt64 = 0
-    /// A compact row's estimated height is also the follow-mode tolerance;
-    /// scrolling does not need to construct fonts on every event.
     private var rowHeight = LogRowCell.height()
 
     init() {
@@ -103,73 +42,43 @@ final class LogViewController: UIViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
 
-        // The bars inset the list instead of cropping it: a row cut by a hard
-        // edge under the title reads as a drawing bug, while the same row
-        // sliding under the bar's blur reads as a list that continues.
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: makeLayout()).then {
             $0.delegate = self
             $0.alwaysBounceVertical = true
             $0.contentInset.bottom = FilaUI.Spacing.settingsTail
         }
         droppedNotice.isHidden = true
-        let content = UIStackView(arrangedSubviews: [collectionView, droppedNotice])
-        content.axis = .vertical
+        let content = UIStackView(arrangedSubviews: [collectionView, droppedNotice]).then { $0.axis = .vertical }
         view.addSubview(content)
-        buildDataSource()
-        content.snp.makeConstraints { make in
-            make.top.leading.trailing.equalToSuperview()
-            // The dropped-lines notice is a sentence, not a row: it stays clear
-            // of the bottom bar rather than scrolling under it.
-            make.bottom.equalTo(view.safeAreaLayoutGuide)
+        let cell = UICollectionView.CellRegistration<LogRowCell, FilaLog.Record> { cell, _, record in cell.show(record) }
+        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collection, indexPath, record in
+            collection.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: record)
+        }
+        content.snp.makeConstraints {
+            $0.top.leading.trailing.equalToSuperview()
+            $0.bottom.equalTo(view.safeAreaLayoutGuide)
         }
 
         search.searchResultsUpdater = self
         search.obscuresBackgroundDuringPresentation = false
         search.searchBar.placeholder = String(localized: "Filter")
         navigationItem.searchController = search
-        // A log is read from the bottom; a search bar that hides on scroll
-        // takes the filter away exactly when someone scrolls up to look.
         navigationItem.hidesSearchBarWhenScrolling = false
         definesPresentationContext = true
-
         installModalDoneButton()
     }
 
-    /// Everything both processes have logged so far, in the list before the
-    /// screen is pushed: the caller awaits this and then pushes, so the
-    /// page arrives full and parked at its newest line rather than empty
-    /// and filling in with an animation after the transition. The app's
-    /// ring is read synchronously; the daemon is given a moment to answer
-    /// and the poll picks up whatever it had not said by then.
     func loadEverything() async {
         loadViewIfNeeded()
-        let answer = await daemonAnswer(within: Self.daemonPatience)
-        let (appRecords, _) = FilaLog.snapshot(since: appCursor)
-        if let last = appRecords.last {
-            appCursor = last.sequence
-        }
-        if let answer {
-            if let last = answer.records.last {
-                daemonCursor = last.sequence
-            }
-            daemonDropped = answer.dropped
-            updateDroppedNotice()
-        }
-        add(appRecords + (answer?.records ?? []))
+        await poll(requireActive: false)
         scrollsToNewestOnLayout = true
     }
-
-    /// The list has no size until the push lays it out; the first layout
-    /// with one parks it at the bottom, before a frame of it is drawn.
-    private var scrollsToNewestOnLayout = false
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -195,76 +104,43 @@ final class LogViewController: UIViewController {
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         guard traitCollection.preferredContentSizeCategory != previous?.preferredContentSizeCategory else { return }
-        // The row height is derived from the text style, so a Dynamic Type
-        // change is a new layout rather than a new snapshot.
         collectionView.setCollectionViewLayout(makeLayout(), animated: false)
     }
 
-    // MARK: - List
-
-    /// Message-first rows follow iGhostVT's journal: intrinsic text height,
-    /// a tight metadata line below, and no reserved blank message lines.
     private func makeLayout() -> UICollectionViewLayout {
         rowHeight = LogRowCell.height()
         let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(rowHeight))
-        let group = NSCollectionLayoutGroup.vertical(
-            layoutSize: size,
-            subitems: [NSCollectionLayoutItem(layoutSize: size)],
-        )
+        let group = NSCollectionLayoutGroup.vertical(layoutSize: size, subitems: [NSCollectionLayoutItem(layoutSize: size)])
         return UICollectionViewCompositionalLayout(section: NSCollectionLayoutSection(group: group))
     }
 
-    private func buildDataSource() {
-        let cell = UICollectionView.CellRegistration<LogRowCell, FilaLog.Record> { cell, _, record in
-            cell.show(record)
-        }
-        dataSource = UICollectionViewDiffableDataSource(
-            collectionView: collectionView,
-        ) { collection, indexPath, record in
-            collection.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: record)
-        }
-    }
-
-    // MARK: - Polling
-
-    /// Merge both sources before applying a single snapshot for this poll.
     private func refresh() async {
         guard !isFetching else { return }
         isFetching = true
         defer { isFetching = false }
+        await poll(requireActive: true)
+    }
+
+    private func poll(requireActive: Bool) async {
         let answer = await daemonAnswer(within: Self.daemonPatience)
-        guard !Task.isCancelled, viewIfLoaded?.window != nil,
-              navigationController?.topViewController === self else { return }
-        let (appRecords, _) = FilaLog.snapshot(since: appCursor)
-        if let last = appRecords.last {
-            appCursor = last.sequence
+        if requireActive {
+            guard !Task.isCancelled, viewIfLoaded?.window != nil, navigationController?.topViewController === self else { return }
         }
+        let (appRecords, _) = FilaLog.snapshot(since: appCursor)
+        if let last = appRecords.last { appCursor = last.sequence }
         if let answer {
-            if let last = answer.records.last {
-                daemonCursor = last.sequence
-            }
+            if let last = answer.records.last { daemonCursor = last.sequence }
             daemonDropped = answer.dropped
             updateDroppedNotice()
         }
         add(appRecords + (answer?.records ?? []))
     }
 
-    /// The daemon's half of a poll, given at most `nanoseconds` to answer.
-    ///
-    /// `FileSession.perform` waits for `filad` as long as it takes and cannot
-    /// be cancelled while it does — right for a screen that says
-    /// *Connecting…*, wrong for this one, which is where someone looks to find
-    /// out why the daemon is not up. So the fetch is raced rather than awaited:
-    /// nil when it has not answered in time, and the app's own lines go on
-    /// without it. The fetch itself is not abandoned. It stays the one in
-    /// flight, and a later poll collects what it brings back instead of
-    /// stacking a second request behind it.
+    /// Races one shared daemon fetch against a timeout so an offline daemon never stalls app log polling.
     private func daemonAnswer(within nanoseconds: UInt64) async -> DaemonAnswer? {
         if daemonArrival == nil, !isDaemonFetchInFlight {
             isDaemonFetchInFlight = true
-            let session = session
-            let cursor = daemonCursor
-            let level = LogPreferences.level
+            let session = session, cursor = daemonCursor, level = LogPreferences.level
             Task { [weak self] in
                 let answer = try? await session.perform { try await $0.fetchLog(since: cursor, level: level) }
                 guard let self else { return }
@@ -277,8 +153,6 @@ final class LogViewController: UIViewController {
             daemonWaitCount &+= 1
             let token = daemonWaitCount
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                // One waiter at a time; an earlier one is let go empty-handed
-                // rather than left suspended for good.
                 wakeDaemonWaiter()
                 daemonWaiter = (token, continuation)
                 Task { [weak self] in
@@ -291,8 +165,6 @@ final class LogViewController: UIViewController {
         return daemonArrival ?? nil
     }
 
-    /// Resumes the poll waiting on the daemon: any poll when the answer has
-    /// arrived, only the poll that set it when a timeout fires.
     private func wakeDaemonWaiter(_ token: UInt64? = nil) {
         guard let waiter = daemonWaiter, token == nil || token == waiter.token else { return }
         daemonWaiter = nil
@@ -301,44 +173,18 @@ final class LogViewController: UIViewController {
 
     private func add(_ incoming: [FilaLog.Record]) {
         records.append(contentsOf: incoming)
-        // Two independent sequences on one timeline, so the order is the
-        // clock's; source and sequence break a tie so an apply never shuffles
-        // rows the reader was looking at.
-        //
-        // ponytail: the accumulated list is re-sorted per batch, O(n log n) at
-        // twenty thousand rows once a second. The poll interval is what keeps
-        // that off the critical path; a merge into the sorted array is the fix
-        // if it ever shows up.
-        records.sort { a, b in
-            (a.time, a.source.rawValue, a.sequence) < (b.time, b.source.rawValue, b.sequence)
-        }
-        if records.count > Self.maximumRowCount {
-            // A delete at the front, which is the shape diffable handles best.
-            records.removeFirst(records.count - Self.maximumRowCount)
-        }
+        records.sort { ($0.time, $0.source.rawValue, $0.sequence) < ($1.time, $1.source.rawValue, $1.sequence) }
+        if records.count > Self.maximumRowCount { records.removeFirst(records.count - Self.maximumRowCount) }
         applyFilter()
     }
 
-    /// The filters, then one snapshot. Every path that changes what is shown
-    /// comes through here — a level change, a keystroke, a new batch — so
-    /// there is exactly one place an apply happens. Never animated: the
-    /// page arrives loaded, and a poll's new lines land as steadily as a
-    /// terminal's.
     private func applyFilter() {
-        let level = LogPreferences.level
-        let source = sourceFilter
-        let text = searchText
-        visible = records.filter { record in
-            guard record.level >= level else { return false }
-            guard source == nil || record.source == source else { return false }
-            guard !text.isEmpty else { return true }
-            return record.message.localizedCaseInsensitiveContains(text)
+        let level = LogPreferences.level, source = sourceFilter, text = searchText
+        visible = records.filter {
+            $0.level >= level && (source == nil || $0.source == source)
+                && (text.isEmpty || $0.message.localizedCaseInsensitiveContains(text))
         }
-        // Two different empties, and the app's own status panel already knows
-        // how to say them apart: a log with nothing in it yet is a different
-        // fact from a filter that matches none of what is there.
         collectionView.showStatus(status)
-
         var snapshot = NSDiffableDataSourceSnapshot<Int, FilaLog.Record>()
         snapshot.appendSections([0])
         snapshot.appendItems(visible)
@@ -348,31 +194,18 @@ final class LogViewController: UIViewController {
         }
     }
 
-    /// Nil once there are rows. Nothing here is ever `.loading`: the ring is
-    /// read synchronously and the daemon's lines are a bonus that arrives when
-    /// it arrives — a spinner would be claiming to wait for something.
     private var status: StatusView.Content? {
         guard visible.isEmpty else { return nil }
         guard records.isEmpty else {
-            return .message(
-                symbol: "line.3.horizontal.decrease",
-                title: String(localized: "No Matching Lines"),
-                detail: String(localized: "Try different filters."),
-            )
+            return .message(symbol: "line.3.horizontal.decrease", title: String(localized: "No Matching Lines"), detail: String(localized: "Try different filters."))
         }
         return .message(symbol: "text.alignleft", title: String(localized: "Nothing Logged Yet"))
     }
 
     private func scrollToNewest(animated: Bool) {
         guard !visible.isEmpty else { return }
-        collectionView.scrollToItem(
-            at: IndexPath(item: visible.count - 1, section: 0),
-            at: .bottom,
-            animated: animated,
-        )
+        collectionView.scrollToItem(at: IndexPath(item: visible.count - 1, section: 0), at: .bottom, animated: animated)
     }
-
-    // MARK: - Bar
 
     private func updateBarButtons() {
         if let item = navigationItem.rightBarButtonItem {
@@ -384,41 +217,21 @@ final class LogViewController: UIViewController {
         }
     }
 
-    /// The daemon's ring wrapped while nobody was polling, so there is a hole.
-    /// Said out loud rather than left as a log that quietly skips a minute.
     private func updateDroppedNotice() {
         var content = UIListContentConfiguration.groupedFooter()
-        content.text = daemonDropped == 0 ? nil : String(
-            format: String(localized: "%lld earlier lines from filad were discarded."),
-            Int64(daemonDropped),
-        )
+        content.text = daemonDropped == 0 ? nil : String(format: String(localized: "%lld earlier lines from filad were discarded."), Int64(daemonDropped))
         droppedNotice.configuration = content
         droppedNotice.isHidden = daemonDropped == 0
     }
 
-    /// Level, process, and the two things to do with a buffer.
-    ///
-    /// The level is one control doing two jobs: it is what the list shows *and*
-    /// what both processes capture at. Splitting them would mean explaining the
-    /// difference between a log that has no verbose lines and a log that is
-    /// hiding them, and "turn it up, reproduce it, read it" is the whole
-    /// workflow this screen exists for.
     private func buildMenu() -> UIMenu {
         let levels = UIMenu(
             title: String(localized: "Level"),
             image: UIImage(systemName: "line.3.horizontal.decrease"),
             children: FilaLog.Level.allCases.reversed().map { level in
-                UIAction(
-                    title: Self.title(for: level),
-                    state: LogPreferences.level == level ? .on : .off,
-                ) { [weak self] _ in
+                UIAction(title: Self.title(for: level), state: LogPreferences.level == level ? .on : .off) { [weak self] _ in
                     LogPreferences.level = level
                     FilaLog.minimumLevel = level
-                    // The daemon writes the same line when its own level
-                    // changes. Without this one, a log that starts at verbose
-                    // halfway down looks like the app was restarted. Written
-                    // *at* the new level so raising the floor cannot drop the
-                    // line that says the floor was raised.
                     FilaLog.log(level, "log level is now \(level.tag)")
                     self?.updateBarButtons()
                     self?.applyFilter()
@@ -429,10 +242,7 @@ final class LogViewController: UIViewController {
             title: String(localized: "Process"),
             image: UIImage(systemName: "app.connected.to.app.below.fill"),
             children: [nil, FilaLog.Source.app, FilaLog.Source.daemon].map { source in
-                UIAction(
-                    title: source?.name ?? String(localized: "Both"),
-                    state: sourceFilter == source ? .on : .off,
-                ) { [weak self] _ in
+                UIAction(title: source?.name ?? String(localized: "Both"), state: sourceFilter == source ? .on : .off) { [weak self] _ in
                     self?.sourceFilter = source
                     self?.updateBarButtons()
                     self?.applyFilter()
@@ -440,50 +250,31 @@ final class LogViewController: UIViewController {
             },
         )
         let actions = FilaMenu.groups([
-            UIAction(
-                title: String(localized: "Jump to Latest"),
-                image: UIImage(systemName: "arrow.down.to.line"),
-            ) { [weak self] _ in
+            UIAction(title: String(localized: "Jump to Latest"), image: UIImage(systemName: "arrow.down.to.line")) { [weak self] _ in
                 self?.isFollowing = true
                 self?.scrollToNewest(animated: true)
             },
-            UIAction(
-                title: String(localized: "Share"),
-                image: UIImage(systemName: "square.and.arrow.up"),
-            ) { [weak self] _ in self?.share() },
+            UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.share() },
         ], [
-            UIAction(
-                title: String(localized: "Clear"),
-                image: UIImage(systemName: "trash"),
-                attributes: .destructive,
-            ) { [weak self] _ in self?.clear() },
+            UIAction(title: String(localized: "Clear"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.clear() },
         ])
         return UIMenu(children: FilaMenu.groups([levels, sources]) + actions)
     }
 
-    // MARK: - Actions
-
-    /// The share sheet owns this export until its completion callback.
     private func share() {
         let text = visible.map(Self.exportLine).joined(separator: "\n")
         Task { [weak self] in
             do {
                 let directory = try await FileSession.shared.makeTemporaryDirectory()
                 var handedOff = false
-                defer {
-                    if !handedOff {
-                        try? FileManager.default.removeItem(at: directory)
-                    }
-                }
+                defer { if !handedOff { try? FileManager.default.removeItem(at: directory) } }
                 guard let self, viewIfLoaded?.window != nil,
                       navigationController?.topViewController === self,
                       presentedViewController == nil else { return }
                 let url = directory.appendingPathComponent("fila.log")
                 try text.write(to: url, atomically: false, encoding: .utf8)
                 let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                controller.completionWithItemsHandler = { _, _, _, _ in
-                    try? FileManager.default.removeItem(at: directory)
-                }
+                controller.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: directory) }
                 anchor(controller, to: collectionView)
                 present(controller, animated: true)
                 handedOff = true
@@ -491,22 +282,15 @@ final class LogViewController: UIViewController {
         }
     }
 
-    /// Empties the view and the app's ring. The daemon's ring is left alone:
-    /// its cursor only ever moves forward, so nothing already shown comes back,
-    /// and reaching into another process to erase its history is not something
-    /// a Clear button should do.
     private func clear() {
         FilaLog.clear()
-        let (remaining, _) = FilaLog.snapshot()
-        appCursor = remaining.last?.sequence ?? appCursor
+        appCursor = FilaLog.snapshot().records.last?.sequence ?? appCursor
         records = []
         daemonDropped = 0
         isFollowing = true
         updateDroppedNotice()
         applyFilter()
     }
-
-    // MARK: - Text
 
     private static func title(for level: FilaLog.Level) -> String {
         switch level {
@@ -521,21 +305,12 @@ final class LogViewController: UIViewController {
         "\(timeText(record.time)) \(record.level.tag) \(record.source.name) \(record.message)"
     }
 
-    /// `HH:mm:ss.SSS` without a `DateFormatter`: this runs for every visible
-    /// row on every apply, and a formatter is two orders of magnitude dearer
-    /// than `localtime_r`.
+    /// `HH:mm:ss.SSS` via localtime_r (DateFormatter is too slow per visible row).
     static func timeText(_ time: Double) -> String {
-        var seconds = time_t(time)
-        var parts = tm()
+        var seconds = time_t(time), parts = tm()
         localtime_r(&seconds, &parts)
-        let milliseconds = Int((time - time.rounded(.down)) * 1000)
-        return "\(pad(Int(parts.tm_hour), 2)):\(pad(Int(parts.tm_min), 2)):\(pad(Int(parts.tm_sec), 2))"
-            + ".\(pad(milliseconds, 3))"
-    }
-
-    private static func pad(_ value: Int, _ width: Int) -> String {
-        let digits = String(value)
-        return digits.count >= width ? digits : String(repeating: "0", count: width - digits.count) + digits
+        let ms = Int((time - time.rounded(.down)) * 1000)
+        return String(format: "%02d:%02d:%02d.%03d", parts.tm_hour, parts.tm_min, parts.tm_sec, ms)
     }
 }
 
@@ -547,26 +322,17 @@ extension LogViewController: UICollectionViewDelegate {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        // Within a row of the bottom counts as at the bottom: a rubber-band
-        // bounce must not silently turn following off.
         guard scrollView.isDragging || scrollView.isDecelerating else { return }
         let distance = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
             - scrollView.bounds.height - scrollView.contentOffset.y
         isFollowing = distance <= rowHeight
     }
 
-    func collectionView(
-        _: UICollectionView,
-        contextMenuConfigurationForItemAt indexPath: IndexPath,
-        point _: CGPoint,
-    ) -> UIContextMenuConfiguration? {
+    func collectionView(_: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point _: CGPoint) -> UIContextMenuConfiguration? {
         guard let record = dataSource.itemIdentifier(for: indexPath) else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             UIMenu(children: [
-                UIAction(
-                    title: String(localized: "Copy"),
-                    image: UIImage(systemName: "doc.on.doc"),
-                ) { _ in
+                UIAction(title: String(localized: "Copy"), image: UIImage(systemName: "doc.on.doc")) { _ in
                     UIPasteboard.general.string = LogViewController.exportLine(record)
                 },
             ])
@@ -583,13 +349,6 @@ extension LogViewController: UISearchResultsUpdating {
     }
 }
 
-/// Where the level survives a relaunch — and only the level.
-///
-/// Deliberately not in `AppPreferences`: that is the user's settings and this is a
-/// diagnostic switch, and the two get trimmed and migrated on different
-/// schedules. Verbose is not the default and never becomes it: it writes a line
-/// per XPC round trip, so a build that shipped with it on would be a build that
-/// logs a thousand lines a second while the user does nothing in particular.
 enum LogPreferences {
     private static let key = "wiki.qaq.fila.log.level"
 

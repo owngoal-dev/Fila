@@ -6,30 +6,16 @@ import SnapKit
 import Then
 import UIKit
 
-/// Chooses a directory through the same backend as the browser. Files providers
-/// cannot represent the root filesystem this app is browsing.
 final class SaveDestinationViewController: UIViewController {
     private final class Selection {
         var name: String?
-        let namesFile: Bool
         let message: String?
-        /// Files are listed too and tapping one is the answer; the checkmark
-        /// still answers with the folder being shown. For a symlink target.
         let picksFiles: Bool
         let fileTypes: Set<String>?
         let confirm: (URL) -> Void
 
-        init(
-            folderName: String?,
-            fileName: String?,
-            message: String?,
-            picksFiles: Bool,
-            fileTypes: Set<String>? = nil,
-            confirm: @escaping (URL) -> Void,
-        ) {
-            precondition(folderName == nil || fileName == nil)
-            name = fileName ?? folderName
-            namesFile = fileName != nil
+        init(fileName: String?, message: String?, picksFiles: Bool, fileTypes: Set<String>?, confirm: @escaping (URL) -> Void) {
+            name = fileName
             self.message = message
             self.picksFiles = picksFiles
             self.fileTypes = fileTypes
@@ -45,19 +31,12 @@ final class SaveDestinationViewController: UIViewController {
     private let pathBar = PathBarView()
     private let list = UICollectionView(
         frame: .zero,
-        collectionViewLayout: UICollectionViewCompositionalLayout.list(
-            using: UICollectionLayoutListConfiguration(appearance: .plain),
-        ),
+        collectionViewLayout: UICollectionViewCompositionalLayout.list(using: UICollectionLayoutListConfiguration(appearance: .plain)),
     )
-    private let rowCell = UICollectionView.CellRegistration<IconRowCell, FileNode> { cell, _, node in
-        cell.configure(node)
-    }
-
+    private let rowCell = UICollectionView.CellRegistration<IconRowCell, FileNode> { cell, _, node in cell.configure(node) }
     private let nameField = UITextField()
     private var folders: [FileNode] = []
-    private lazy var dataSource = UICollectionViewDiffableDataSource<Int, String>(
-        collectionView: list,
-    ) { [weak self] list, indexPath, name in
+    private lazy var dataSource = UICollectionViewDiffableDataSource<Int, String>(collectionView: list) { [weak self] list, indexPath, name in
         guard let self, let node = folders.first(where: { $0.name == name }) else { return nil }
         return list.dequeueConfiguredReusableCell(using: rowCell, for: indexPath, item: node)
     }
@@ -65,39 +44,18 @@ final class SaveDestinationViewController: UIViewController {
     private var work: Task<Void, Never>?
     private var availability: Availability = .unavailable
 
-    private lazy var cancelItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(
-            image: UIImage(systemName: "xmark"),
-            style: .plain,
-            target: self,
-            action: #selector(cancel),
-        )
-        item.accessibilityLabel = String(localized: "Cancel")
-        return item
-    }()
-
-    private lazy var confirmItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(
-            image: UIImage(systemName: "checkmark"),
-            style: .done,
-            target: self,
-            action: #selector(commit),
-        )
-        item.accessibilityLabel = selection.picksFiles
-            ? String(localized: "Choose This Folder")
-            : String(localized: "Save Here")
-        return item
-    }()
-
-    private lazy var menuItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu())
-        item.accessibilityLabel = String(localized: "More")
-        return item
-    }()
+    private lazy var cancelItem = UIBarButtonItem.icon(systemName: "xmark", label: String(localized: "Cancel")) { [weak self] in
+        self?.cancel()
+    }
+    private lazy var confirmItem = UIBarButtonItem.icon(
+        systemName: "checkmark",
+        label: selection.picksFiles ? String(localized: "Choose This Folder") : String(localized: "Save Here"),
+        style: .done,
+    ) { [weak self] in self?.commit() }
+    private lazy var menuItem = UIBarButtonItem.icon(systemName: "ellipsis", label: String(localized: "More"), menu: UIMenu())
 
     convenience init(
         directory: URL? = nil,
-        folderName: String? = nil,
         fileName: String? = nil,
         message: String? = nil,
         picksFiles: Bool = false,
@@ -109,7 +67,6 @@ final class SaveDestinationViewController: UIViewController {
             directory: directory ?? URL(fileURLWithPath: FileSession.shared.lastDirectoryPath, isDirectory: true),
             link: link,
             selection: Selection(
-                folderName: folderName,
                 fileName: fileName,
                 message: message,
                 picksFiles: picksFiles || fileTypes != nil,
@@ -133,39 +90,28 @@ final class SaveDestinationViewController: UIViewController {
         refreshActions()
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("not supported") }
 
     deinit { work?.cancel() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(filesChanged),
-            name: .filaJobFinished,
-            object: nil,
-        )
-        list.refreshControl = UIRefreshControl()
-        list.refreshControl?.addTarget(self, action: #selector(filesChanged), for: .valueChanged)
-        list.alwaysBounceVertical = true
+        NotificationCenter.default.addObserver(self, selector: #selector(filesChanged), name: .filaJobFinished, object: nil)
         view.backgroundColor = .systemBackground
         pathBar.setCrumbs(PathBarView.localCrumbs(for: directory.path))
-        pathBar.onSelect = { [weak self] crumb in
-            self?.showAncestor(URL(fileURLWithPath: crumb.target, isDirectory: true))
-        }
+        pathBar.onSelect = { [weak self] in self?.showAncestor(URL(fileURLWithPath: $0.target, isDirectory: true)) }
 
         list.do {
+            $0.refreshControl = UIRefreshControl()
+            $0.refreshControl?.addTarget(self, action: #selector(filesChanged), for: .valueChanged)
+            $0.alwaysBounceVertical = true
             $0.delegate = self
             $0.dataSource = dataSource
             $0.keyboardDismissMode = .onDrag
             $0.contentInsetAdjustmentBehavior = .never
         }
 
-        let stack = UIStackView(arrangedSubviews: [pathBar, list])
-        stack.axis = .vertical
+        let stack = UIStackView(arrangedSubviews: [pathBar, list]).then { $0.axis = .vertical }
         view.addSubview(stack)
         if selection.name != nil || selection.message != nil {
             let form = UIStackView().then {
@@ -173,16 +119,14 @@ final class SaveDestinationViewController: UIViewController {
                 $0.spacing = FilaUI.Spacing.small
                 $0.isLayoutMarginsRelativeArrangement = true
                 $0.directionalLayoutMargins = .init(
-                    top: FilaUI.Spacing.medium,
-                    leading: FilaUI.Spacing.large,
-                    bottom: FilaUI.Spacing.medium,
-                    trailing: FilaUI.Spacing.large,
+                    top: FilaUI.Spacing.medium, leading: FilaUI.Spacing.large,
+                    bottom: FilaUI.Spacing.medium, trailing: FilaUI.Spacing.large,
                 )
                 $0.backgroundColor = .secondarySystemBackground
             }
             if selection.name != nil {
                 nameField.do {
-                    $0.placeholder = selection.namesFile ? String(localized: "Name") : String(localized: "Folder name")
+                    $0.placeholder = String(localized: "Name")
                     $0.accessibilityLabel = $0.placeholder
                     $0.font = .preferredFont(forTextStyle: .body)
                     $0.adjustsFontForContentSizeCategory = true
@@ -196,36 +140,30 @@ final class SaveDestinationViewController: UIViewController {
                     $0.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
                     $0.addTarget(self, action: #selector(commit), for: .editingDidEndOnExit)
                 }
-                nameField.snp.makeConstraints { make in
-                    make.height.greaterThanOrEqualTo(FilaUI.minimumTapTarget)
-                }
+                nameField.snp.makeConstraints { $0.height.greaterThanOrEqualTo(FilaUI.minimumTapTarget) }
                 form.addArrangedSubview(nameField)
             }
             if let message = selection.message {
-                let note = UILabel().then {
+                form.addArrangedSubview(UILabel().then {
                     $0.text = message
                     $0.font = .preferredFont(forTextStyle: .footnote)
                     $0.adjustsFontForContentSizeCategory = true
                     $0.textColor = .secondaryLabel
                     $0.numberOfLines = 0
-                }
-                form.addArrangedSubview(note)
+                })
             }
             stack.addArrangedSubview(form)
-            let formBackground = UIView()
-            formBackground.backgroundColor = .secondarySystemBackground
+            let formBackground = UIView().then { $0.backgroundColor = .secondarySystemBackground }
             view.insertSubview(formBackground, belowSubview: stack)
-            formBackground.snp.makeConstraints { make in
-                make.top.equalTo(form.snp.top)
-                make.leading.trailing.bottom.equalToSuperview()
+            formBackground.snp.makeConstraints {
+                $0.top.equalTo(form.snp.top)
+                $0.leading.trailing.bottom.equalToSuperview()
             }
         }
-        pathBar.snp.makeConstraints { make in
-            make.height.equalTo(FilaUI.minimumTapTarget)
-        }
-        stack.snp.makeConstraints { make in
-            make.top.leading.trailing.equalTo(view.safeAreaLayoutGuide)
-            make.bottom.equalTo(view.keyboardLayoutGuide.snp.top)
+        pathBar.snp.makeConstraints { $0.height.equalTo(FilaUI.minimumTapTarget) }
+        stack.snp.makeConstraints {
+            $0.top.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+            $0.bottom.equalTo(view.keyboardLayoutGuide.snp.top)
         }
     }
 
@@ -235,14 +173,13 @@ final class SaveDestinationViewController: UIViewController {
         load()
     }
 
-    @objc private func filesChanged() {
-        guard viewIfLoaded?.window != nil else { return }
-        load()
-    }
-
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         rememberDirectory()
+    }
+
+    @objc private func filesChanged() {
+        if viewIfLoaded?.window != nil { load() }
     }
 
     private func rememberDirectory() {
@@ -252,21 +189,19 @@ final class SaveDestinationViewController: UIViewController {
     }
 
     private func refreshActions() {
-        // Nothing enters the trash but a delete: an item saved or moved there
-        // would have no origin to be put back to. A link may still point there.
         let inTrash = FileActions.isTrashDestination(directory.path)
+        let creating = availability == .creatingFolder
         confirmItem.isEnabled = availability == .ready && !(inTrash && !selection.picksFiles)
-            && (selection.name.map(Self.isValidName) ?? true)
-        cancelItem.isEnabled = availability != .creatingFolder
-        menuItem.isEnabled = availability != .creatingFolder
+            && (selection.name.map(FilaGuard.isComponent) ?? true)
+        cancelItem.isEnabled = !creating
+        menuItem.isEnabled = !creating
         menuItem.menu = UIMenu(children: FilaMenu.groups([
             UIMenu(
                 title: String(localized: "Go"),
                 image: UIImage(systemName: "arrow.right.circle"),
-                // Folders only: a picker cannot choose a catalogue or a share.
                 children: FilaMenu.destinations(
                     goToPath: { [weak self] in self?.promptGoToPath() },
-                    open: { [weak self] path in self?.showAncestor(URL(fileURLWithPath: path, isDirectory: true)) },
+                    open: { [weak self] in self?.showAncestor(URL(fileURLWithPath: $0, isDirectory: true)) },
                     openLocation: nil,
                 ),
             ),
@@ -274,22 +209,18 @@ final class SaveDestinationViewController: UIViewController {
                 title: String(localized: "New Folder"),
                 image: UIImage(systemName: "folder.badge.plus"),
                 attributes: availability == .ready && !inTrash ? [] : .disabled,
-            ) { [weak self] _ in
-                self?.promptNewFolder()
-            },
+            ) { [weak self] _ in self?.promptNewFolder() },
         ], [
-            UIAction(title: String(localized: "Cancel"), image: UIImage(systemName: "xmark")) { [weak self] _ in
-                self?.cancel()
-            },
+            UIAction(title: String(localized: "Cancel"), image: UIImage(systemName: "xmark")) { [weak self] _ in self?.cancel() },
         ]))
         navigationItem.rightBarButtonItems = selection.fileTypes == nil ? [confirmItem, menuItem] : [menuItem]
-        navigationItem.hidesBackButton = availability == .creatingFolder
-        list.isUserInteractionEnabled = availability != .creatingFolder
-        pathBar.isUserInteractionEnabled = availability != .creatingFolder
-        nameField.isEnabled = availability != .creatingFolder
+        navigationItem.hidesBackButton = creating
+        list.isUserInteractionEnabled = !creating
+        pathBar.isUserInteractionEnabled = !creating
+        nameField.isEnabled = !creating
         if navigationController?.topViewController === self {
-            navigationController?.isModalInPresentation = availability == .creatingFolder
-            navigationController?.interactivePopGestureRecognizer?.isEnabled = availability != .creatingFolder
+            navigationController?.isModalInPresentation = creating
+            navigationController?.interactivePopGestureRecognizer?.isEnabled = !creating
         }
     }
 
@@ -300,12 +231,9 @@ final class SaveDestinationViewController: UIViewController {
             list.backgroundView = StatusView(content: .loading(String(localized: "Reading Folder…")))
         }
         refreshActions()
-        let link = link
-        let path = directory.path
+        let link = link, path = directory.path
         work = Task { [weak self] in
             var cursor: UInt64 = 0
-            // Left part-way — cancelled, a newer load, an error — the
-            // daemon would hold the listing open until it idled out.
             defer {
                 if cursor != 0 {
                     let open = cursor
@@ -318,63 +246,53 @@ final class SaveDestinationViewController: UIViewController {
                     let page = try await link.list(directory: path, cursor: cursor)
                     cursor = page.cursor
                     guard !Task.isCancelled, let self else { return }
-                    let picksFiles = selection.picksFiles
                     received.append(contentsOf: page.entries.filter { node in
-                        if node.isNavigable {
-                            return true
-                        }
+                        if node.isNavigable { return true }
                         if let types = self.selection.fileTypes {
-                            return node.kind == .regular
-                                && types.contains((node.name as NSString).pathExtension.lowercased())
+                            return node.kind == .regular && types.contains((node.name as NSString).pathExtension.lowercased())
                         }
-                        return picksFiles
+                        return selection.picksFiles
                     })
                 } while cursor != 0
-                guard let self, !Task.isCancelled else {
-                    return
-                }
-                // One name per row, as the browser's arrangement keeps it: a
-                // live directory can hand the same name over twice while it
-                // is paged, and two equal identifiers in a snapshot crash.
+                guard let self, !Task.isCancelled else { return }
                 var seen: Set<String> = []
                 folders = received.filter { seen.insert($0.name).inserted }.sorted {
-                    $0.isNavigable != $1.isNavigable
-                        ? $0.isNavigable
-                        : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                    $0.isNavigable != $1.isNavigable ? $0.isNavigable : $0.name.localizedStandardCompare($1.name) == .orderedAscending
                 }
                 var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
                 snapshot.appendSections([0])
                 snapshot.appendItems(folders.map(\.name))
                 let existing = Set(dataSource.snapshot().itemIdentifiers)
                 snapshot.reconfigureItems(snapshot.itemIdentifiers.filter(existing.contains))
-                // On the main thread, like every other apply to this data
-                // source: see the note in `PropertiesViewController.loadPreview()`.
                 dataSource.apply(snapshot, animatingDifferences: true, completion: nil)
                 guard !Task.isCancelled else { return }
                 list.refreshControl?.endRefreshing()
                 availability = .ready
                 rememberDirectory()
-                if !folders.isEmpty {
-                    list.backgroundView = nil
-                } else {
+                if folders.isEmpty {
                     let title: String = if selection.fileTypes != nil {
                         String(localized: "No audio files. Choose a different folder.")
                     } else {
-                        selection.picksFiles ? String(localized: "This folder is empty. You can still choose it.") : String(localized: "No subfolders. You can still save here.")
+                        selection.picksFiles
+                            ? String(localized: "This folder is empty. You can still choose it.")
+                            : String(localized: "No subfolders. You can still save here.")
                     }
                     list.backgroundView = StatusView(content: .message(symbol: "folder", title: title))
+                } else {
+                    list.backgroundView = nil
                 }
                 refreshActions()
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 list.refreshControl?.endRefreshing()
                 availability = .unavailable
-                guard folders.isEmpty else { refreshActions(); return }
-                list.backgroundView = StatusView(content: .message(
-                    symbol: "exclamationmark.triangle",
-                    title: String(localized: "Unable to Read Folder"),
-                    detail: FailureMessage.text(for: error),
-                ))
+                if folders.isEmpty {
+                    list.backgroundView = StatusView(content: .message(
+                        symbol: "exclamationmark.triangle",
+                        title: String(localized: "Unable to Read Folder"),
+                        detail: FailureMessage.text(for: error),
+                    ))
+                }
                 refreshActions()
             }
         }
@@ -383,24 +301,16 @@ final class SaveDestinationViewController: UIViewController {
     private func showAncestor(_ url: URL) {
         view.endEditing(true)
         guard let navigation = navigationController else { return }
-        if let existing = navigation.viewControllers.first(where: {
-            ($0 as? SaveDestinationViewController)?.directory.path == url.path
-        }) {
+        if let existing = navigation.viewControllers.first(where: { ($0 as? SaveDestinationViewController)?.directory.path == url.path }) {
             navigation.popToViewController(existing, animated: true)
         } else {
-            navigation.setViewControllers(
-                [SaveDestinationViewController(directory: url, link: link, selection: selection, isRoot: true)],
-                animated: false,
-            )
+            navigation.setViewControllers([SaveDestinationViewController(directory: url, link: link, selection: selection, isRoot: true)], animated: false)
         }
     }
 
     private func open(_ url: URL) {
         view.endEditing(true)
-        navigationController?.pushViewController(
-            SaveDestinationViewController(directory: url, link: link, selection: selection),
-            animated: true,
-        )
+        navigationController?.pushViewController(SaveDestinationViewController(directory: url, link: link, selection: selection), animated: true)
     }
 
     @objc private func nameChanged() {
@@ -408,12 +318,8 @@ final class SaveDestinationViewController: UIViewController {
         refreshActions()
     }
 
-    private static func isValidName(_ name: String) -> Bool {
-        FilaGuard.isComponent(name)
-    }
-
     private func promptNewFolder() {
-        let alert = AlertInputViewController(
+        present(AlertInputViewController(
             title: String.LocalizationValue("New Folder"),
             message: String.LocalizationValue("The folder is created in the current location."),
             placeholder: String.LocalizationValue("Folder name"),
@@ -421,17 +327,19 @@ final class SaveDestinationViewController: UIViewController {
             doneButtonText: String.LocalizationValue("Create"),
         ) { [weak self] name in
             guard let self else { return }
-            guard Self.isValidName(name) else {
-                showError(String(localized: "Enter a folder name without slashes. “.” and “..” cannot be used."))
+            guard FilaGuard.isComponent(name) else {
+                presentMessage(
+                    String(localized: "Unable to Create Folder"),
+                    message: String(localized: "Enter a folder name without slashes. “.” and “..” cannot be used."),
+                )
                 return
             }
             createFolder(named: name)
-        }.typingLiterally()
-        present(alert, animated: true)
+        }.typingLiterally(), animated: true)
     }
 
     private func promptGoToPath() {
-        let alert = AlertInputViewController(
+        present(AlertInputViewController(
             title: String.LocalizationValue("Go to Path"),
             message: String.LocalizationValue("Enter an absolute path, starting with a slash."),
             placeholder: String.LocalizationValue("Absolute path"),
@@ -440,16 +348,14 @@ final class SaveDestinationViewController: UIViewController {
         ) { [weak self] path in
             guard let self, path.hasPrefix("/") else { return }
             showAncestor(URL(fileURLWithPath: path, isDirectory: true))
-        }.typingLiterally()
-        present(alert, animated: true)
+        }.typingLiterally(), animated: true)
     }
 
     private func createFolder(named name: String) {
         work?.cancel()
         availability = .creatingFolder
         refreshActions()
-        // Joined as a string: `URL.appendingPathComponent` decomposes the name
-        // to NFD, and the folder would be stored in a form nobody typed.
+        // Use NSString so Foundation does not NFD-decompose the typed name.
         let path = (directory.path as NSString).appendingPathComponent(name)
         let url = URL(fileURLWithPath: path, isDirectory: true)
         let link = link
@@ -458,32 +364,23 @@ final class SaveDestinationViewController: UIViewController {
                 try await link.create(.directory, at: path)
                 guard let self else { return }
                 load()
-                if viewIfLoaded?.window != nil, navigationController?.topViewController === self {
-                    open(url)
-                }
+                if viewIfLoaded?.window != nil, navigationController?.topViewController === self { open(url) }
             } catch {
                 guard let self else { return }
                 availability = .ready
                 refreshActions()
-                showError(FailureMessage.text(for: error, whileWriting: true))
+                presentMessage(String(localized: "Unable to Create Folder"), message: FailureMessage.text(for: error, whileWriting: true))
             }
         }
     }
 
-    private func showError(_ message: String) {
-        presentMessage(String(localized: "Unable to Create Folder"), message: message)
-    }
-
-    @objc private func cancel() {
-        dismiss(animated: true)
-    }
+    @objc private func cancel() { dismiss(animated: true) }
 
     @objc private func commit() {
         guard selection.fileTypes == nil, confirmItem.isEnabled else { return }
         confirmItem.isEnabled = false
         work?.cancel()
-        let destination = selection.name
-            .map { directory.appendingPathComponent($0, isDirectory: !selection.namesFile) } ?? directory
+        let destination = selection.name.map { directory.appendingPathComponent($0, isDirectory: false) } ?? directory
         dismiss(animated: true) { [selection] in selection.confirm(destination) }
     }
 }
@@ -494,7 +391,6 @@ extension SaveDestinationViewController: UICollectionViewDelegate {
         guard let name = dataSource.itemIdentifier(for: indexPath),
               let node = folders.first(where: { $0.name == name }) else { return }
         guard node.isNavigable else {
-            // A file is a leaf: tapping it is the choice.
             work?.cancel()
             let chosen = directory.appendingPathComponent(node.name, isDirectory: false)
             dismiss(animated: true) { [selection] in selection.confirm(chosen) }
