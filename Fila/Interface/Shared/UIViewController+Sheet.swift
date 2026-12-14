@@ -1,26 +1,14 @@
 import FilaBackendUI
+import SnapKit
 import Then
 import UIKit
 
 extension UIViewController {
-    /// Every sheet the app presents: the one form sheet, at
-    /// `FilaUI.formSheetSize`, so Settings, Tasks, a server's setup, the
-    /// compress form and the pickers are the same card and one replacing
-    /// another does not step. One entry point, so no screen decides its own
-    /// size or style.
-    ///
-    /// UIKit shows a form sheet as a full-width sheet wherever the window is
-    /// compact, which is what a phone needs; the grabber and detents are set
-    /// for that shape there. The *window's* width class decides, not the
-    /// presenter's: the sidebar column and a screen inside another sheet are
-    /// compact on an iPad whose window is not, and a sheet sized for them
-    /// came out a page sheet twice the size of Settings.
     func presentAsSheet(_ viewController: UIViewController) {
         viewController.modalPresentationStyle = .formSheet
+        // Check window's size class: a compact sidebar/sheet on iPad still uses iPad form sheets.
         let window = viewIfLoaded?.window?.traitCollection ?? traitCollection
         if window.horizontalSizeClass == .compact {
-            // No content size here: a phone's sheet is the full width in
-            // both orientations, and an edge-attached sheet would follow one.
             viewController.sheetPresentationController?.do {
                 $0.detents = [.large()]
                 $0.prefersGrabberVisible = true
@@ -34,21 +22,70 @@ extension UIViewController {
         present(viewController, animated: true)
     }
 
-    /// The same sheet; the name survives for the callers that asked for
-    /// the form sheet by name.
-    func presentAsFormSheet(_ viewController: UIViewController) {
-        presentAsSheet(viewController)
-    }
-
-    /// Only a presented root needs Close. Pushed screens keep the native Back.
     func installModalDoneButton() {
         navigationItem.backButtonDisplayMode = .minimal
-        guard presentingViewController != nil else { return }
-        guard navigationController == nil || navigationController?.viewControllers.first === self else { return }
-        navigationItem.leftBarButtonItem = UIBarButtonItem(
+        guard presentingViewController != nil,
+              navigationController == nil || navigationController?.viewControllers.first === self else { return }
+        let close = UIBarButtonItem(
             image: UIImage(systemName: "xmark"),
             primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) },
         )
-        navigationItem.leftBarButtonItem?.accessibilityLabel = String(localized: "Close")
+        close.accessibilityLabel = String(localized: "Close")
+        navigationItem.leftBarButtonItem = close
+    }
+
+    func makeInsetGroupedList(delegate: UICollectionViewDelegate, bottomInset: CGFloat = 0) -> UICollectionView {
+        let config = UICollectionLayoutListConfiguration(appearance: .insetGrouped).with {
+            $0.headerMode = .supplementary
+            $0.footerMode = .supplementary
+        }
+        let collection = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: config))
+        collection.delegate = delegate
+        collection.contentInset.bottom = bottomInset
+        view.addSubview(collection)
+        collection.snp.makeConstraints { $0.edges.equalToSuperview() }
+        return collection
+    }
+}
+
+extension UICollectionViewDiffableDataSource {
+    @MainActor
+    func installGroupedHeadersAndFooters(
+        header: @escaping @MainActor (SectionIdentifierType?, UICollectionViewListCell) -> Void,
+        footer: @escaping @MainActor (SectionIdentifierType?, UICollectionViewListCell) -> Void,
+    ) {
+        let headerReg = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+            elementKind: UICollectionView.elementKindSectionHeader,
+        ) { [weak self] view, _, indexPath in
+            header(self?.sectionIdentifier(for: indexPath.section), view)
+        }
+        let footerReg = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+            elementKind: UICollectionView.elementKindSectionFooter,
+        ) { [weak self] view, _, indexPath in
+            footer(self?.sectionIdentifier(for: indexPath.section), view)
+        }
+        supplementaryViewProvider = { collection, kind, indexPath in
+            let reg = kind == UICollectionView.elementKindSectionHeader ? headerReg : footerReg
+            return collection.dequeueConfiguredReusableSupplementary(using: reg, for: indexPath)
+        }
+    }
+}
+
+extension UISwitch {
+    static func filaToggle(
+        isOn: Bool,
+        isEnabled: Bool = true,
+        label: String?,
+        onChange: @escaping @MainActor (Bool) -> Void,
+    ) -> UISwitch {
+        let toggle = UISwitch()
+        toggle.isOn = isOn
+        toggle.isEnabled = isEnabled
+        toggle.accessibilityLabel = label
+        toggle.addAction(UIAction { [weak toggle] _ in
+            guard let toggle else { return }
+            onChange(toggle.isOn)
+        }, for: .valueChanged)
+        return toggle
     }
 }

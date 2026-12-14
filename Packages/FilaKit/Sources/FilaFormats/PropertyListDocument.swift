@@ -1,12 +1,5 @@
 import Foundation
 
-/// A property list as a tree the UI can walk and edit.
-///
-/// `PropertyListSerialization` hands back `Any` full of `NSNumber`, and an
-/// `NSNumber` does not say what it was written as — which is how a plist editor
-/// turns `<integer>1</integer>` into `<real>1</real>` and a launchd job stops
-/// parsing. Every case here is a distinct plist type, decided once on the way
-/// in, so a round trip cannot quietly change one.
 public indirect enum PropertyListValue: Sendable, Hashable {
     case boolean(Bool)
     case integer(Int64)
@@ -15,13 +8,7 @@ public indirect enum PropertyListValue: Sendable, Hashable {
     case date(Date)
     case data(Data)
     case array([PropertyListValue])
-    /// Plists have no key order — XML preserves the order it was written in,
-    /// binary does not, and a round trip through either is free to reshuffle.
-    /// The view sorts; nothing here pretends to remember.
     case dictionary([String: PropertyListValue])
-    /// A value this tree cannot hold as itself, kept as its text so the rest
-    /// of the document stays readable: an `<integer>` above Int64.max. It is
-    /// never written back — `serialized` refuses a document that holds one.
     case unrepresentable(String)
 
     init(propertyList object: Any) throws {
@@ -35,20 +22,12 @@ public indirect enum PropertyListValue: Sendable, Hashable {
             } else if value.isFloatingPoint {
                 self = .real(value.doubleValue)
             } else {
-                // `<integer>` reaches UInt64.max, and Foundation reads the
-                // upper half into a number `int64Value` truncates: UInt64.max
-                // comes back as -1. Kept as its text instead, not as the
-                // truncated number a save that edits another key would write;
-                // the document can still be read, and cannot be saved.
                 let number = value.int64Value
                 self = NSNumber(value: number) == value ? .integer(number) : .unrepresentable(value.stringValue)
             }
-        case let value as [Any]:
-            self = try .array(value.map(PropertyListValue.init(propertyList:)))
-        case let value as [String: Any]:
-            self = try .dictionary(value.mapValues(PropertyListValue.init(propertyList:)))
-        default:
-            throw FormatFailure.unsupported("it contains a value a property list cannot hold")
+        case let value as [Any]: self = try .array(value.map(PropertyListValue.init(propertyList:)))
+        case let value as [String: Any]: self = try .dictionary(value.mapValues(PropertyListValue.init(propertyList:)))
+        default: throw FormatFailure.unsupported("it contains a value a property list cannot hold")
         }
     }
 
@@ -62,12 +41,10 @@ public indirect enum PropertyListValue: Sendable, Hashable {
         case let .data(value): value
         case let .array(value): value.map(\.propertyListObject)
         case let .dictionary(value): value.mapValues(\.propertyListObject)
-        // Never reached through `serialized`, which refuses the document.
         case let .unrepresentable(text): text
         }
     }
 
-    /// Whether this value, or anything inside it, is `.unrepresentable`.
     var containsUnrepresentable: Bool {
         switch self {
         case .unrepresentable: true
@@ -79,48 +56,29 @@ public indirect enum PropertyListValue: Sendable, Hashable {
 }
 
 private extension NSNumber {
-    /// `<real>` or `<integer>`, from the type the number actually carries.
-    ///
-    /// `CFNumberIsFloatType` would answer the same question, but reaching it
-    /// from Swift means casting an `NSNumber` that might be a boolean to a
-    /// `CFNumber`, and the Objective-C type encoding says it without the cast.
     var isFloatingPoint: Bool {
         let encoding = objCType.pointee
         return encoding == UInt8(ascii: "f") || encoding == UInt8(ascii: "d")
     }
 }
 
-/// One step into a `PropertyListValue`.
 public enum PropertyListPathComponent: Sendable, Hashable {
     case key(String)
     case index(Int)
 }
 
 public extension PropertyListValue {
-    /// The value at a path, and the one way to change it.
-    ///
-    /// An editor addresses a row by where it is, not by holding a reference
-    /// into a value type it cannot mutate through. Assigning nil removes: a
-    /// dictionary loses the key, an array loses the element. Assigning at an
-    /// array index equal to the count appends. A path that does not lead
-    /// anywhere — a key on an integer, an index past the end — reads nil and
-    /// writes nothing, because a subscript cannot throw and a plist editor
-    /// with a stale path must not take the document with it.
     subscript(path: [PropertyListPathComponent]) -> PropertyListValue? {
         get { PropertyListValue.value(at: path[...], in: self) }
         set { self = PropertyListValue.replacing(path[...], in: self, with: newValue) }
     }
 
-    private static func value(
-        at path: ArraySlice<PropertyListPathComponent>,
-        in value: PropertyListValue,
-    ) -> PropertyListValue? {
+    private static func value(at path: ArraySlice<PropertyListPathComponent>, in value: PropertyListValue) -> PropertyListValue? {
         guard let head = path.first else { return value }
         switch (head, value) {
         case let (.key(name), .dictionary(entries)):
             return entries[name].flatMap { self.value(at: path.dropFirst(), in: $0) }
-        case let (.index(position), .array(elements)):
-            guard elements.indices.contains(position) else { return nil }
+        case let (.index(position), .array(elements)) where elements.indices.contains(position):
             return self.value(at: path.dropFirst(), in: elements[position])
         default:
             return nil
@@ -147,11 +105,8 @@ public extension PropertyListValue {
             var elements = elements
             if rest.isEmpty {
                 if let replacement {
-                    if elements.indices.contains(position) {
-                        elements[position] = replacement
-                    } else if position == elements.count {
-                        elements.append(replacement)
-                    }
+                    if elements.indices.contains(position) { elements[position] = replacement }
+                    else if position == elements.count { elements.append(replacement) }
                 } else if elements.indices.contains(position) {
                     elements.remove(at: position)
                 }
@@ -165,33 +120,11 @@ public extension PropertyListValue {
     }
 }
 
-/// A property list read from a descriptor, and written back in either format.
-///
-/// Both directions matter on a jailbroken device: a launchd job ships as binary
-/// and is unreadable in a text editor, so the app converts it to XML to show
-/// it; the same job has to go back as binary if that is how it arrived, because
-/// `launchctl` reads either but the next tool along may not.
 public struct PropertyListDocument: Sendable, Hashable {
-    public enum Format: Sendable, Hashable {
-        case binary
-        case xml
-        /// The old NeXT text format — what a `.strings` file is.
-        /// `PropertyListSerialization` reads it and cannot write it, so saving
-        /// one is an explicit choice of binary or XML by the caller.
-        case openStep
-    }
+    public enum Format: Sendable, Hashable { case binary, xml, openStep }
 
-    /// The format the bytes arrived in, so a save can default to it rather
-    /// than silently rewriting every plist on the device as XML.
     public var format: Format
-
     public var root: PropertyListValue
-
-    /// The one reader in this module that allocates by file size, because
-    /// `PropertyListSerialization` has no streaming parser and needs the whole
-    /// document. Anything approaching this limit is not a property list — it is
-    /// a database that someone named `.plist`, and the hex viewer is the honest
-    /// answer for it.
     public static let maximumByteCount = PreviewLimits.textByteCount
 
     public init(descriptor: Int32, maximumByteCount: Int64 = PropertyListDocument.maximumByteCount) throws {
@@ -218,18 +151,12 @@ public struct PropertyListDocument: Sendable, Hashable {
         self.format = format
     }
 
-    /// Bytes ready for an atomic replace. Note that this is where a `.strings`
-    /// file stops being one: OpenStep cannot be written, so the caller has to
-    /// pick, and the pick changes the file's shape.
     public func serialized(as format: Format) throws -> Data {
         guard format != .openStep else {
             throw FormatFailure.unsupported("OpenStep property lists can be read but not written")
         }
-        // Written as anything else, the value would change type or number.
         guard !root.containsUnrepresentable else {
-            throw FormatFailure.unsupported(
-                String(localized: "an integer outside the signed 64-bit range", bundle: .module),
-            )
+            throw FormatFailure.unsupported(String(localized: "an integer outside the signed 64-bit range", bundle: .module))
         }
         let serializationFormat: PropertyListSerialization.PropertyListFormat = format == .binary ? .binary : .xml
         do {
@@ -241,8 +168,5 @@ public struct PropertyListDocument: Sendable, Hashable {
         }
     }
 
-    /// Back in the format it came in, which is what a save button does.
-    public func serialized() throws -> Data {
-        try serialized(as: format)
-    }
+    public func serialized() throws -> Data { try serialized(as: format) }
 }

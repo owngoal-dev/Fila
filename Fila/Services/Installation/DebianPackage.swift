@@ -3,14 +3,8 @@ import FilaFormats
 import FilaProtocol
 import Foundation
 
-/// The identity of a `.deb`, read from its `control` member without unpacking
-/// anything else. The outer archive is `ar`; `control` sits inside a
-/// `control.tar.*` member, which is spilled to the app workspace so libarchive
-/// can open it as a second archive — it reads descriptors, not memory.
 enum DebianPackage {
-    struct Manifest {
-        var package: String
-    }
+    struct Manifest { var package: String }
 
     static func manifest(ofDebAt path: String, session: FileSession) async throws -> Manifest {
         let workspace = try await session.makeTemporaryDirectory()
@@ -41,8 +35,7 @@ enum DebianPackage {
                     var fields: [String: String] = [:]
                     for line in text.split(separator: "\n") where !line.hasPrefix(" ") {
                         guard let colon = line.firstIndex(of: ":") else { continue }
-                        fields[String(line[..<colon])] = line[line.index(after: colon)...]
-                            .trimmingCharacters(in: .whitespaces)
+                        fields[String(line[..<colon])] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                     }
                     guard let package = fields["Package"], !package.isEmpty else { throw notAPackage }
                     return Manifest(package: package)

@@ -42,21 +42,15 @@ struct ArchivePublicationTests {
     func `macOS grouping follows top-level items, including implicit folders`(_ names: [String]) throws {
         try withScratch { scratch in
             let archive = scratch.appendingPathComponent("Download.zip")
-            try withDescriptor(writing: archive) { descriptor in
-                let writer = try ArchiveWriter(descriptor: descriptor)
-                for name in names {
-                    try writer.addData(name, Data(name.utf8))
-                }
+            try writeArchive(archive) { writer in
+                for name in names { try writer.addData(name, Data(name.utf8)) }
                 try writer.addData(".DS_Store", Data("layout".utf8))
                 try writer.addData("__MACOSX/.DS_Store", Data("layout".utf8))
-                try writer.finish()
             }
             let roots = Set(names.map { String($0.split(separator: "/")[0]) })
             let parent = roots.count == 1 ? scratch : scratch.appendingPathComponent("Download")
             try run(JobRequest(kind: .extract, sources: [archive.path], destination: scratch.path, archive: ArchiveOptions(organizeExtraction: true)))
-            for name in names {
-                #expect(try Data(contentsOf: parent.appendingPathComponent(name)) == Data(name.utf8))
-            }
+            for name in names { #expect(try Data(contentsOf: parent.appendingPathComponent(name)) == Data(name.utf8)) }
             #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).sorted() == (["Download.zip"] + (roots.count == 1 ? Array(roots) : ["Download"])).sorted())
         }
     }
@@ -66,11 +60,7 @@ struct ArchivePublicationTests {
         try withScratch { scratch in
             let archive = scratch.appendingPathComponent("Download.zip")
             let name = directory ? "Album/song.txt" : "song.txt"
-            try withDescriptor(writing: archive) { descriptor in
-                let writer = try ArchiveWriter(descriptor: descriptor)
-                try writer.addData(name, Data("song".utf8))
-                try writer.finish()
-            }
+            try writeArchive(archive) { try $0.addData(name, Data("song".utf8)) }
             let request = JobRequest(kind: .extract, sources: [archive.path], destination: scratch.path, archive: ArchiveOptions(organizeExtraction: true))
             try run(request)
             try Data("original".utf8).write(to: scratch.appendingPathComponent(name))
@@ -84,11 +74,9 @@ struct ArchivePublicationTests {
     func `Failed encrypted extraction leaves no result or workspace`(_ encryption: ZipEncryption) throws {
         try withScratch { scratch in
             let archive = scratch.appendingPathComponent("Locked.zip")
-            try withDescriptor(writing: archive) { descriptor in
-                let writer = try ArchiveWriter(descriptor: descriptor, encryption: encryption, password: "secret")
+            try writeArchive(archive, encryption: encryption, password: "secret") { writer in
                 try writer.addDirectory("Album")
                 try writer.addData("Album/song.txt", Data("song".utf8))
-                try writer.finish()
             }
             let result = ArchiveJob(
                 request: JobRequest(kind: .extract, sources: [archive.path], destination: scratch.path, archive: ArchiveOptions(password: "wrong", organizeExtraction: true)),
@@ -103,15 +91,10 @@ struct ArchivePublicationTests {
     func `Empty and metadata-only archives do not leave an empty wrapper`(_ metadata: Bool) throws {
         try withScratch { scratch in
             let archive = scratch.appendingPathComponent("Empty.zip")
-            try withDescriptor(writing: archive) { descriptor in
-                let writer = try ArchiveWriter(descriptor: descriptor)
-                if metadata {
-                    try writer.addData("__MACOSX/.DS_Store", Data("layout".utf8))
-                }
-                try writer.finish()
+            try writeArchive(archive) { writer in
+                if metadata { try writer.addData("__MACOSX/.DS_Store", Data("layout".utf8)) }
             }
-            try run(JobRequest(kind: .extract, sources: [archive.path], destination: scratch.path,
-                               archive: ArchiveOptions(organizeExtraction: true)))
+            try run(JobRequest(kind: .extract, sources: [archive.path], destination: scratch.path, archive: ArchiveOptions(organizeExtraction: true)))
             #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path) == ["Empty.zip"])
         }
     }
@@ -120,18 +103,12 @@ struct ArchivePublicationTests {
     func `Cancellation leaves neither a published result nor a private workspace`() throws {
         try withScratch { scratch in
             let archive = scratch.appendingPathComponent("Cancelled.zip")
-            try withDescriptor(writing: archive) { descriptor in
-                let writer = try ArchiveWriter(descriptor: descriptor)
-                try writer.addData("Album/song", samplePayload(byteCount: 1_000_000))
-                try writer.finish()
-            }
+            try writeArchive(archive) { try $0.addData("Album/song", samplePayload(byteCount: 1_000_000)) }
             let job = ArchiveJob(
-                request: JobRequest(kind: .extract, sources: [archive.path], destination: scratch.path,
-                                    archive: ArchiveOptions(organizeExtraction: true)),
+                request: JobRequest(kind: .extract, sources: [archive.path], destination: scratch.path, archive: ArchiveOptions(organizeExtraction: true)),
                 operations: FileOperations(bootstrapRoot: ""),
             )
-            let result = job.run(report: { _ in job.cancel() })
-            #expect(result.code == .cancelled)
+            #expect(job.run(report: { _ in job.cancel() }).code == .cancelled)
             #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path) == ["Cancelled.zip"])
         }
     }

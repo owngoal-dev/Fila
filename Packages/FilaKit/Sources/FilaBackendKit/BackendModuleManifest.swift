@@ -1,12 +1,5 @@
 import Foundation
 
-/// The static description a module framework ships in `FilaBackendModule.plist`.
-///
-/// It describes the packaged module, not a saved connection: schema version,
-/// the host contract the module was compiled against, and the key of its
-/// display name. Bundle identity comes from `CFBundleIdentifier` and the
-/// entry class from the framework name, so neither is repeated here where it
-/// could drift.
 public struct BackendModuleManifest: Equatable, Sendable {
     public static let schemaKey = "FilaBackendModuleSchema"
     public static let contractKey = "FilaBackendContract"
@@ -35,7 +28,6 @@ public struct BackendModuleManifest: Equatable, Sendable {
         self.init(schemaVersion: schema, contractVersion: contract, displayNameKey: name)
     }
 
-    /// Refuse before the entry class is touched.
     public func validate() throws {
         guard schemaVersion == FilaBackendKit.manifestSchemaVersion else {
             throw BackendModuleError.schemaMismatch(schemaVersion)

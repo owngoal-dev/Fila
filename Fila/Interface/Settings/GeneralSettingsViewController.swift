@@ -5,13 +5,6 @@ import FilaLog
 import Then
 import UIKit
 
-/// Appearance and behaviour on one page: what the browser shows, what it does
-/// with a delete, what it runs, and the order of the places in the sidebar.
-/// They were two pushed screens with four rows between them, which is a
-/// hierarchy the settings did not earn.
-///
-/// Presets stay in the list when disabled so they can be reordered and enabled
-/// again.
 final class GeneralSettingsViewController: UITableViewController {
     private enum Section: Int, CaseIterable { case browsing, fileOperations, scripts, presets }
     private enum BrowsingRow: Int, CaseIterable { case launchLocation, showsHidden, recordsRecents }
@@ -20,31 +13,21 @@ final class GeneralSettingsViewController: UITableViewController {
     private let session = FileSession.shared
     private var presets = GeneralSettingsViewController.offeredPresets()
 
-    /// The presets this launch can show at all, in the user's order. A
-    /// catalogue preset needs its module — a copy without Applications has
-    /// no row to hide — and a local preset needs a place this root offers:
-    /// a sandboxed container has no bootstrap and no trash of this kind.
-    /// Hidden presets stay so they can be turned back on; absent ones are
-    /// not listed, and their saved order is kept for a launch that has them.
     private static func offeredPresets() -> [LocalPreset] {
         let local = FileSession.shared.local
-        return local.orderedPresets.filter { preset in
-            switch preset {
+        return local.orderedPresets.filter {
+            switch $0 {
             case .applications: BackendComposition.registry.backend(.applications) != nil
             case .music: BackendComposition.registry.backend(.musicLibrary) != nil
-            default: local.offersPreset(preset)
+            default: local.offersPreset($0)
             }
         }
     }
 
-    init() {
-        super.init(style: .insetGrouped)
-    }
+    init() { super.init(style: .insetGrouped) }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -64,9 +47,7 @@ final class GeneralSettingsViewController: UITableViewController {
         setEditing(true, animated: false)
     }
 
-    override func numberOfSections(in _: UITableView) -> Int {
-        Section.allCases.count
-    }
+    override func numberOfSections(in _: UITableView) -> Int { Section.allCases.count }
 
     override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section) {
@@ -107,9 +88,7 @@ final class GeneralSettingsViewController: UITableViewController {
 
     override func tableView(_: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-        if Section(rawValue: indexPath.section) == .browsing,
-           BrowsingRow(rawValue: indexPath.row) == .launchLocation
-        {
+        if Section(rawValue: indexPath.section) == .browsing, BrowsingRow(rawValue: indexPath.row) == .launchLocation {
             return launchLocationCell(cell)
         }
         let title: String
@@ -121,15 +100,13 @@ final class GeneralSettingsViewController: UITableViewController {
             let preset = presets[indexPath.row]
             title = name(of: preset)
             enabled = session.local.isPresetEnabled(preset)
-            update = { [session] enabled in
-                do { try session.local.setPreset(preset, enabled: enabled) }
+            update = { [session] on in
+                do { try session.local.setPreset(preset, enabled: on) }
                 catch { FilaLog.error("preset not saved: \(error)") }
             }
             cell.showsReorderControl = true
         case .fileOperations:
             title = String(localized: "Use Trash")
-            // Shown off and fixed where there is no trash, without touching
-            // the stored setting.
             available = FileActions.backendHasTrash
             enabled = preferences.usesTrash && available
             update = { [preferences] in preferences.usesTrash = $0 }
@@ -150,28 +127,15 @@ final class GeneralSettingsViewController: UITableViewController {
         content.text = title
         content.textProperties.numberOfLines = 0
         cell.contentConfiguration = content
-        let toggle = UISwitch().then {
-            $0.isOn = enabled
-            $0.isEnabled = available
-            $0.accessibilityLabel = title
-        }
-        toggle.addAction(UIAction { [weak toggle] _ in
-            guard let toggle else { return }
-            update(toggle.isOn)
-            // Browsers are behind a modal and get no callback of their own,
-            // so the change has to be announced.
+        let toggle = UISwitch.filaToggle(isOn: enabled, isEnabled: available, label: title) { isOn in
+            update(isOn)
             NotificationCenter.default.post(name: .filaPreferencesChanged, object: nil)
-        }, for: .valueChanged)
+        }
         cell.editingAccessoryView = toggle
         cell.accessoryView = toggle
         return cell
     }
 
-    /// A pull-down button rather than a pushed list of radio rows. The three
-    /// fixed answers sit above the same Favorites / Mount Points / Recents
-    /// submenus every Go menu draws — a folder the user already
-    /// bookmarked is the likeliest fourth answer, and building it out of
-    /// `FilaMenu.collections` means it stays the same list in both places.
     private func launchLocationCell(_ cell: UITableViewCell) -> UITableViewCell {
         let title = String(localized: "Open at Launch")
         var content = cell.defaultContentConfiguration()
@@ -185,8 +149,6 @@ final class GeneralSettingsViewController: UITableViewController {
             $0.titleLabel?.font = .preferredFont(forTextStyle: .body)
             $0.titleLabel?.adjustsFontForContentSizeCategory = true
             $0.accessibilityLabel = title
-            // The label names the setting, so the chosen folder has to be the
-            // value or it is lost behind it.
             $0.accessibilityValue = Self.name(of: selected)
             $0.showsMenuAsPrimaryAction = true
         }
@@ -195,15 +157,9 @@ final class GeneralSettingsViewController: UITableViewController {
             self?.tableView.reloadWithAnimation()
         }
         let fixed: [UIMenuElement] = [LaunchLocation.root, .home, .lastVisited].map { location in
-            UIAction(
-                title: Self.name(of: location),
-                state: selected == location ? .on : .off,
-            ) { _ in choose(location) }
+            UIAction(title: Self.name(of: location), state: selected == location ? .on : .off) { _ in choose(location) }
         }
-        button.menu = UIMenu(children: FilaMenu.groups(
-            fixed,
-            FilaMenu.collections { path in choose(.folder(path)) },
-        ))
+        button.menu = UIMenu(children: FilaMenu.groups(fixed, FilaMenu.collections { choose(.folder($0)) }))
         button.sizeToFit()
         cell.editingAccessoryView = button
         cell.accessoryView = button
@@ -215,48 +171,22 @@ final class GeneralSettingsViewController: UITableViewController {
         case .root: String(localized: "Root")
         case .home: String(localized: "Home")
         case .lastVisited: String(localized: "Last Visited")
-        // The folder's own name, not its path: the button is one line beside
-        // a title and a full path would push the row's own label off it.
         case let .folder(path): path == "/" ? "/" : (path as NSString).lastPathComponent
         }
     }
 
-    override func tableView(
-        _: UITableView,
-        editingStyleForRowAt _: IndexPath,
-    ) -> UITableViewCell.EditingStyle {
-        .none
-    }
+    override func tableView(_: UITableView, editingStyleForRowAt _: IndexPath) -> UITableViewCell.EditingStyle { .none }
+    override func tableView(_: UITableView, shouldIndentWhileEditingRowAt _: IndexPath) -> Bool { false }
+    override func tableView(_: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool { indexPath.section == Section.presets.rawValue }
 
-    override func tableView(
-        _: UITableView,
-        shouldIndentWhileEditingRowAt _: IndexPath,
-    ) -> Bool {
-        false
-    }
-
-    override func tableView(_: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
-        indexPath.section == Section.presets.rawValue
-    }
-
-    override func tableView(
-        _: UITableView,
-        targetIndexPathForMoveFromRowAt source: IndexPath,
-        toProposedIndexPath proposed: IndexPath,
-    ) -> IndexPath {
-        guard proposed.section == source.section else {
-            return IndexPath(row: proposed.section < source.section ? 0 : presets.count - 1, section: source.section)
-        }
-        return proposed
+    override func tableView(_: UITableView, targetIndexPathForMoveFromRowAt source: IndexPath, toProposedIndexPath proposed: IndexPath) -> IndexPath {
+        proposed.section == source.section
+            ? proposed
+            : IndexPath(row: proposed.section < source.section ? 0 : presets.count - 1, section: source.section)
     }
 
     override func tableView(_: UITableView, moveRowAt source: IndexPath, to destination: IndexPath) {
-        let preset = presets.remove(at: source.row)
-        presets.insert(preset, at: destination.row)
-        // The list shows only what this launch offers; the saved order
-        // covers every preset. The shown ones take their new order in the
-        // slots they already occupy, and an absent preset keeps its place
-        // for the launch that has it.
+        presets.insert(presets.remove(at: source.row), at: destination.row)
         var order = session.local.orderedPresets
         var moved = presets.makeIterator()
         for index in order.indices where presets.contains(order[index]) {
@@ -270,17 +200,16 @@ final class GeneralSettingsViewController: UITableViewController {
     private func name(of preset: LocalPreset) -> String {
         switch preset {
         case .root:
-            if case .local(.container) = FileSession.shared.hello?.backend {
-                return String(localized: "Home")
-            }
-            return String(localized: "Root")
-        case .bootstrap: return String(localized: "Bootstrap")
-        case .applications: return String(localized: "Applications")
-        case .mobile: return String(localized: "Mobile")
-        case .pictures: return String(localized: "Pictures")
-        case .music: return String(localized: "Music")
-        case .inbox: return String(localized: "Inbox")
-        case .trash: return String(localized: "Trash")
+            FileSession.shared.hello?.backend == .local(reach: .container)
+                ? String(localized: "Home")
+                : String(localized: "Root")
+        case .bootstrap: String(localized: "Bootstrap")
+        case .applications: String(localized: "Applications")
+        case .mobile: String(localized: "Mobile")
+        case .pictures: String(localized: "Pictures")
+        case .music: String(localized: "Music")
+        case .inbox: String(localized: "Inbox")
+        case .trash: String(localized: "Trash")
         }
     }
 }

@@ -6,14 +6,7 @@ import SnapKit
 import Then
 import UIKit
 
-/// The one progress card, hosted by AlertViewController: a job in the
-/// operation centre, or the work a caller runs under `ProgressCard`. It stays
-/// until the work ends; its one button, Cancel, stops the work where it can
-/// stop and is disabled where it cannot. Whoever runs the work owns the result
-/// announcement; dismissing this card never announces it again.
 final class OperationCoverViewController: UIViewController {
-    /// What the card shows and how it stops the work. The card renders
-    /// nothing else, so both kinds of work look and behave the same.
     struct Source {
         struct Snapshot {
             var title: String
@@ -22,19 +15,15 @@ final class OperationCoverViewController: UIViewController {
             var isCancellable: Bool
         }
 
-        /// Nil once the work is over; the card then closes itself.
         let snapshot: @MainActor () -> Snapshot?
         let changes: AnyPublisher<Void, Never>
         let cancel: @MainActor () -> Void
 
-        /// A job's row in `center`.
         @MainActor
         static func operation(_ id: UUID, in center: OperationCenter) -> Source {
             let running = { center.operations.first { $0.id == id && $0.isRunning } }
             return Source(
-                snapshot: {
-                    running().map { Snapshot(title: $0.title, subtitle: $0.subtitle, progress: $0.progress, isCancellable: $0.isCancellable) }
-                },
+                snapshot: { running().map { Snapshot(title: $0.title, subtitle: $0.subtitle, progress: $0.progress, isCancellable: $0.isCancellable) } },
                 changes: center.$operations.map { _ in }.eraseToAnyPublisher(),
                 cancel: {
                     guard let operation = running(), operation.isCancellable else { return }
@@ -47,7 +36,6 @@ final class OperationCoverViewController: UIViewController {
     private let source: Source
     private var observation: AnyCancellable?
     private var isClosing = false
-    /// Fires when this card has finished leaving the screen, exactly once.
     private var onDismiss: (() -> Void)?
     private var progressAnimation: (from: Float, to: Float, started: CFTimeInterval, link: CADisplayLink)?
 
@@ -60,11 +48,6 @@ final class OperationCoverViewController: UIViewController {
     private let countLabel = UILabel()
     private let cancelButton = UIButton(type: .system)
 
-    /// `shown` runs once the card is on its way onto the screen and `dismissed`
-    /// once it is off again — neither runs at all where the job finished inside
-    /// the reveal delay and no card was ever presented. A caller with an alert
-    /// of its own needs both: one presented into this card's presentation or
-    /// dismissal never appears.
     static func present(
         _ source: Source,
         from presenter: UIViewController,
@@ -80,12 +63,7 @@ final class OperationCoverViewController: UIViewController {
             content.onDismiss = dismissed
             let alert = AlertViewController(contentViewController: content)
             presenter.present(alert, animated: true) { content.update() }
-            // At the start, not in the completion: a job that ends mid-animation
-            // closes the card the moment it lands, and whatever waits on it must
-            // not be presented in between. A refused presentation sets nothing.
-            if alert.presentingViewController != nil {
-                shown()
-            }
+            if alert.presentingViewController != nil { shown() }
         }
     }
 
@@ -95,17 +73,13 @@ final class OperationCoverViewController: UIViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         build()
         update()
-        observation = source.changes
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.update() }
+        observation = source.changes.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.update() }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -117,9 +91,6 @@ final class OperationCoverViewController: UIViewController {
         super.viewDidDisappear(animated)
         observation = nil
         stopProgressAnimation()
-        // Here rather than in `close`, because the screen underneath can take
-        // this card down without asking. Off the row before it runs: whoever
-        // waits for the card to be gone is told once, whichever way it went.
         let dismissed = onDismiss
         onDismiss = nil
         dismissed?()
@@ -131,14 +102,8 @@ final class OperationCoverViewController: UIViewController {
             cancelButton.setNeedsUpdateConfiguration()
         }
         if previousTraitCollection?.displayScale != traitCollection.displayScale {
-            separatorHeight?.update(offset: Self.hairline(in: traitCollection))
+            separatorHeight?.update(offset: 1 / max(traitCollection.displayScale, 1))
         }
-    }
-
-    /// One pixel of the display the card is on, read from its traits rather
-    /// than from a screen fixed in advance; a point until it has a display.
-    private static func hairline(in traits: UITraitCollection) -> CGFloat {
-        1 / max(traits.displayScale, 1)
     }
 
     private func build() {
@@ -155,14 +120,11 @@ final class OperationCoverViewController: UIViewController {
             $0.isAccessibilityElement = false
         }
         artwork.snp.makeConstraints { $0.size.equalTo(64) }
-        titleLabel.do {
-            $0.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold))
-            $0.adjustsFontForContentSizeCategory = true
-            $0.textAlignment = .center
-            $0.numberOfLines = 0
-            $0.setContentCompressionResistancePriority(.required, for: .vertical)
+
+        let bodySemibold: () -> UIFont = {
+            UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold))
         }
-        for label in [subtitleLabel, countLabel] {
+        for label in [titleLabel, subtitleLabel, countLabel] {
             label.do {
                 $0.font = .preferredFont(forTextStyle: .footnote)
                 $0.adjustsFontForContentSizeCategory = true
@@ -172,40 +134,55 @@ final class OperationCoverViewController: UIViewController {
                 $0.setContentCompressionResistancePriority(.required, for: .vertical)
             }
         }
+        titleLabel.font = bodySemibold()
+        titleLabel.textColor = .label
         subtitleLabel.textColor = .label
         subtitleLabel.numberOfLines = 2
         subtitleLabel.lineBreakMode = .byTruncatingMiddle
         spinner.hidesWhenStopped = true
         bar.progressTintColor = AlertControllerConfiguration.accentColor
+
         let gauge = UIView()
         gauge.addSubview(bar)
         gauge.addSubview(spinner)
         gauge.snp.makeConstraints { $0.height.equalTo(24) }
         bar.snp.makeConstraints { $0.leading.trailing.centerY.equalToSuperview() }
         spinner.snp.makeConstraints { $0.center.equalToSuperview() }
+
         separator.backgroundColor = AlertControllerConfiguration.separatorColor
-        separator.snp.makeConstraints { separatorHeight = $0.height.equalTo(Self.hairline(in: traitCollection)).constraint }
+        separator.snp.makeConstraints { separatorHeight = $0.height.equalTo(1 / max(traitCollection.displayScale, 1)).constraint }
 
-        configure(cancelButton, title: String(localized: "Cancel"))
-        cancelButton.addAction(UIAction { [weak self] _ in
-            guard let self, source.snapshot()?.isCancellable == true else { return }
-            // Before the card leaves, not after: work that ends during the
-            // dismissal was still cancelled, and the callers wait for the
-            // card to be gone before presenting anything.
-            source.cancel()
-            close()
-        }, for: .touchUpInside)
+        cancelButton.do {
+            $0.configuration = UIButton.Configuration.plain().with {
+                $0.title = String(localized: "Cancel")
+                $0.baseForegroundColor = AlertControllerConfiguration.accentForegroundColor
+                $0.background.backgroundColor = AlertControllerConfiguration.accentColor
+                $0.background.cornerRadius = 12
+                $0.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
+                $0.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                    var outgoing = incoming
+                    outgoing.font = bodySemibold()
+                    return outgoing
+                }
+            }
+            $0.configurationUpdateHandler = { $0.alpha = $0.isEnabled ? 1 : 0.4 }
+            $0.titleLabel?.numberOfLines = 0
+            $0.titleLabel?.adjustsFontForContentSizeCategory = true
+            $0.setContentCompressionResistancePriority(.required, for: .vertical)
+            $0.addAction(UIAction { [weak self] _ in
+                guard let self, source.snapshot()?.isCancellable == true else { return }
+                source.cancel()
+                close()
+            }, for: .touchUpInside)
+        }
+        cancelButton.snp.makeConstraints { $0.height.greaterThanOrEqualTo(FilaUI.minimumTapTarget) }
 
-        let stack = UIStackView(arrangedSubviews: [
-            artwork, titleLabel, subtitleLabel, separator, gauge, countLabel, cancelButton,
-        ]).then {
+        let stack = UIStackView(arrangedSubviews: [artwork, titleLabel, subtitleLabel, separator, gauge, countLabel, cancelButton]).then {
             $0.axis = .vertical
             $0.alignment = .center
             $0.spacing = 16
             $0.setCustomSpacing(8, after: gauge)
         }
-        // Keep the same compact card at ordinary text sizes. The content can
-        // scroll when accessibility text or a short window exceeds its height.
         let scroll = UIScrollView()
         view.addSubview(scroll)
         scroll.snp.makeConstraints { $0.edges.equalToSuperview() }
@@ -220,46 +197,13 @@ final class OperationCoverViewController: UIViewController {
         }
     }
 
-    /// Match the library's accent action with an accessible UIKit button: the
-    /// library fills a card's only action, so the card's only button is filled.
-    /// The alert library owns the card's width, corner radius and presentation.
-    private func configure(_ button: UIButton, title: String) {
-        button.do {
-            $0.configuration = UIButton.Configuration.plain().with {
-                $0.title = title
-                $0.baseForegroundColor = AlertControllerConfiguration.accentForegroundColor
-                $0.background.backgroundColor = AlertControllerConfiguration.accentColor
-                $0.background.cornerRadius = 12
-                $0.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
-                $0.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-                    var outgoing = incoming
-                    outgoing.font = UIFontMetrics(forTextStyle: .body)
-                        .scaledFont(for: .systemFont(ofSize: 17, weight: .semibold))
-                    return outgoing
-                }
-            }
-            // A fill does not dim with its title; work that cannot stop
-            // part-way must not look pressable.
-            $0.configurationUpdateHandler = { $0.alpha = $0.isEnabled ? 1 : 0.4 }
-            $0.titleLabel?.numberOfLines = 0
-            $0.titleLabel?.adjustsFontForContentSizeCategory = true
-            $0.setContentCompressionResistancePriority(.required, for: .vertical)
-        }
-        button.snp.makeConstraints { $0.height.greaterThanOrEqualTo(FilaUI.minimumTapTarget) }
-    }
-
     private func update() {
         guard !isClosing else { return }
         guard let snapshot = source.snapshot() else {
-            // The first observation can arrive while the card is presenting.
-            if parent?.presentingViewController != nil, parent?.isBeingPresented == false {
-                close()
-            }
+            if parent?.presentingViewController != nil, parent?.isBeingPresented == false { close() }
             return
         }
         titleLabel.text = snapshot.title
-        // One description, not two: the item being worked on now, falling back
-        // to what the job is about before the first progress report names one.
         let current = snapshot.progress.map { ($0.currentPath as NSString).lastPathComponent } ?? ""
         let description = current.isEmpty ? snapshot.subtitle : current
         subtitleLabel.text = description.isEmpty ? String(localized: "Preparing…") : description
@@ -272,21 +216,19 @@ final class OperationCoverViewController: UIViewController {
             bar.isHidden = true
             spinner.startAnimating()
         }
-        // A rule above a spinner divides the card into nothing. It earns its
-        // place only when there is a bar under it.
         separator.isHidden = bar.isHidden
         countLabel.text = snapshot.progress.map(Self.count(for:))
         countLabel.isHidden = countLabel.text?.isEmpty != false
         cancelButton.isEnabled = snapshot.isCancellable
     }
 
-    private func close(completion: @escaping () -> Void = {}) {
+    private func close() {
         guard !isClosing, let alert = parent else { return }
         isClosing = true
         observation = nil
         stopProgressAnimation()
         cancelButton.isEnabled = false
-        alert.dismiss(animated: true, completion: completion)
+        alert.dismiss(animated: true)
     }
 
     private func updateProgress(_ target: Float) {
@@ -299,7 +241,6 @@ final class OperationCoverViewController: UIViewController {
             return
         }
         guard target != previousTarget else { return }
-        // Continue from the displayed value, without finishing the old spring.
         progressAnimation?.link.invalidate()
         let link = CADisplayLink(target: ProgressTick(owner: self), selector: #selector(ProgressTick.advance(_:)))
         progressAnimation = (bar.progress, target, CACurrentMediaTime(), link)
@@ -313,10 +254,8 @@ final class OperationCoverViewController: UIViewController {
             stopProgressAnimation()
             return
         }
-        // Unit-step response of a spring with damping ratio 0.9. Drive the
-        // native bar directly: its built-in animation has no spring control.
-        let damping = 0.9
-        let frequency = 24.0
+        // Damped spring step response (zeta = 0.9, omega = 24).
+        let damping = 0.9, frequency = 24.0
         let root = sqrt(1 - damping * damping)
         let phase = frequency * root * elapsed
         let response = 1 - exp(-damping * frequency * elapsed) * (cos(phase) + damping / root * sin(phase))
@@ -331,15 +270,11 @@ final class OperationCoverViewController: UIViewController {
         bar.setProgress(animation.to, animated: false)
     }
 
-    /// CADisplayLink retains its target; this proxy never retains the card.
+    /// Weak proxy so CADisplayLink never retains the card.
     @MainActor
     private final class ProgressTick: NSObject {
         private weak var owner: OperationCoverViewController?
-
-        init(owner: OperationCoverViewController) {
-            self.owner = owner
-        }
-
+        init(owner: OperationCoverViewController) { self.owner = owner }
         @objc func advance(_ link: CADisplayLink) {
             guard let owner else { link.invalidate(); return }
             owner.advanceProgress(link)
@@ -352,11 +287,7 @@ final class OperationCoverViewController: UIViewController {
             parts.append(String(format: String(localized: "%lld of %lld"), progress.itemsDone, progress.itemsTotal))
         }
         if progress.bytesTotal > 0 {
-            parts.append(String(
-                format: String(localized: "%@ of %@"),
-                FilePresentation.byteLabel(progress.bytesDone),
-                FilePresentation.byteLabel(progress.bytesTotal),
-            ))
+            parts.append(String(format: String(localized: "%@ of %@"), FilePresentation.byteLabel(progress.bytesDone), FilePresentation.byteLabel(progress.bytesTotal)))
         } else if progress.bytesDone > 0 {
             parts.append(FilePresentation.byteLabel(progress.bytesDone))
         }

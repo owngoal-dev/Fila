@@ -3,15 +3,12 @@ import Darwin
 import Foundation
 import Testing
 
-// Property tests over generated spellings. Seeded, so a failure reproduces.
-
 private struct HuntRandom: RandomNumberGenerator {
     var state: UInt64
     init(seed: UInt64) { state = seed }
     mutating func next() -> UInt64 {
         state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        var z = (state ^ (state >> 30)) &* 0xBF58_476D_1CE4_E5B9
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         return z ^ (z >> 31)
     }
@@ -19,13 +16,9 @@ private struct HuntRandom: RandomNumberGenerator {
 
 private let huntAlphabet = ["a", "b", "usr", "var", "private", "mobile", ".", "..", "", "x y", "é", "e\u{301}", "jb", "Library"]
 
-/// A lexical respelling of `path` that names the same node without touching
-/// the filesystem: doubled separators, `.` components, `name/..` detours and
-/// a trailing separator.
 private func respell(_ path: String, using random: inout HuntRandom) -> String {
-    let components = path.split(separator: "/").map(String.init)
     var out = ""
-    for component in components {
+    for component in path.split(separator: "/").map(String.init) {
         switch Int.random(in: 0 ..< 5, using: &random) {
         case 0: out += "//" + component
         case 1: out += "/./" + component
@@ -48,19 +41,15 @@ struct GuardPropertyTests {
     func `normalize is idempotent, absolute and free of dot components`() {
         var random = HuntRandom(seed: 0xF11A)
         for _ in 0 ..< 20000 {
-            let count = Int.random(in: 0 ..< 9, using: &random)
             var path = Bool.random(using: &random) ? "/" : ""
-            for _ in 0 ..< count {
+            for _ in 0 ..< Int.random(in: 0 ..< 9, using: &random) {
                 path += huntAlphabet.randomElement(using: &random)! + (Bool.random(using: &random) ? "/" : "//")
             }
             let once = FilaGuard.normalize(path)
             #expect(FilaGuard.normalize(once) == once, "not idempotent: \(path.debugDescription) -> \(once.debugDescription)")
-            #expect(once.hasPrefix("/"))
-            #expect(once == "/" || !once.hasSuffix("/"))
-            #expect(!once.contains("//"))
+            #expect(once.hasPrefix("/") && (once == "/" || !once.hasSuffix("/")) && !once.contains("//"))
             let parts = once.split(separator: "/")
-            #expect(!parts.contains("."))
-            #expect(!parts.contains(".."))
+            #expect(!parts.contains(".") && !parts.contains(".."))
         }
     }
 
@@ -76,7 +65,6 @@ struct GuardPropertyTests {
                         "\(spelling.debugDescription) escaped the guard (root \(root), bootstrap \(bootstrap.debugDescription))",
                     )
                 }
-                // An ancestor of a protected node is as destructive as the node.
                 var parent = root
                 while let slash = parent.lastIndex(of: "/"), parent != "/" {
                     parent = slash == parent.startIndex ? "/" : String(parent[..<slash])
@@ -94,13 +82,12 @@ struct GuardPropertyTests {
             for root in roots where root != "/" {
                 for suffix in ["x", "-old", ".bak", " 2", "\u{301}x"] {
                     let sibling = root + suffix
-                    let shouldProtect = roots.contains { $0 == FilaGuard.normalize(sibling) || FilaGuard.isAncestor(FilaGuard.normalize(sibling), of: $0) }
+                    let normalized = FilaGuard.normalize(sibling)
+                    let shouldProtect = roots.contains { $0 == normalized || FilaGuard.isAncestor(normalized, of: $0) }
                     #expect(FilaGuard.isDestructionProtected(sibling, bootstrapRoot: bootstrap) == shouldProtect, "\(sibling)")
                     _ = random.next()
                 }
-                // Children are editable unless they are themselves on the list.
-                let child = root + "/child-\(random.next() % 1000)"
-                #expect(!FilaGuard.isDestructionProtected(child, bootstrapRoot: bootstrap))
+                #expect(!FilaGuard.isDestructionProtected(root + "/child-\(random.next() % 1000)", bootstrapRoot: bootstrap))
             }
         }
     }
@@ -110,15 +97,11 @@ struct GuardPropertyTests {
         var random = HuntRandom(seed: 0xA11C)
         let pool = ["/", "/a", "/a/b", "/a/b/c", "/ab", "/a/bc", "/b", "/a/b/c/d", "/é", "/e\u{301}"]
         for _ in 0 ..< 5000 {
-            let x = pool.randomElement(using: &random)!
-            let y = pool.randomElement(using: &random)!
-            let z = pool.randomElement(using: &random)!
+            let x = pool.randomElement(using: &random)!, y = pool.randomElement(using: &random)!, z = pool.randomElement(using: &random)!
             #expect(!FilaGuard.isAncestor(x, of: x))
             if FilaGuard.isAncestor(x, of: y) {
                 #expect(!FilaGuard.isAncestor(y, of: x))
-                if FilaGuard.isAncestor(y, of: z) {
-                    #expect(FilaGuard.isAncestor(x, of: z))
-                }
+                if FilaGuard.isAncestor(y, of: z) { #expect(FilaGuard.isAncestor(x, of: z)) }
             }
         }
     }
@@ -139,8 +122,7 @@ struct GuardPropertyTests {
     @Test
     func `a bootstrap of slash alone adds nothing and still protects the volume root`() {
         for spelling in ["/", "//", "/.", "/..", "/./../"] {
-            let roots = FilaGuard.protectedRoots(bootstrapRoot: spelling)
-            #expect(roots.count == FilaGuard.protectedRoots(bootstrapRoot: "").count, "\(spelling)")
+            #expect(FilaGuard.protectedRoots(bootstrapRoot: spelling).count == FilaGuard.protectedRoots(bootstrapRoot: "").count, "\(spelling)")
             #expect(FilaGuard.isDestructionProtected("/", bootstrapRoot: spelling))
         }
     }
@@ -149,8 +131,7 @@ struct GuardPropertyTests {
     func `trash directory names never double their separator`() {
         for base in ["/", "/private/var/jb", "/System/Volumes/Data"] {
             let directory = FilaTrash.directory(under: base)
-            #expect(!directory.contains("//"))
-            #expect(directory.hasSuffix("/" + FilaTrash.directoryName))
+            #expect(!directory.contains("//") && directory.hasSuffix("/" + FilaTrash.directoryName))
         }
     }
 }

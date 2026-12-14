@@ -2,17 +2,7 @@ import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { Item, child, display, folder, list, parent, validateName } from './dav';
 import { t } from './i18n';
 
-/// A native <dialog>: focus trap, Escape and backdrop come from the browser.
-function Modal({
-  title,
-  submit,
-  danger,
-  disabled,
-  error,
-  onSubmit,
-  onCancel,
-  children,
-}: {
+interface ModalProps {
   title: string;
   submit: string;
   danger?: boolean;
@@ -21,11 +11,11 @@ function Modal({
   onSubmit: () => void;
   onCancel: () => void;
   children: ReactNode;
-}) {
+}
+
+function Modal({ title, submit, danger, disabled, error, onSubmit, onCancel, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
+  useEffect(() => { ref.current?.showModal(); }, []);
   const handle = (e: FormEvent) => {
     e.preventDefault();
     onSubmit();
@@ -35,18 +25,10 @@ function Modal({
       <form onSubmit={handle}>
         <h2>{title}</h2>
         <div className="modal-body">{children}</div>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <p className="error" role="alert">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="btn" onClick={onCancel}>
-            {t('cancel')}
-          </button>
-          <button type="submit" className={danger ? 'btn danger' : 'btn primary'} disabled={disabled}>
-            {submit}
-          </button>
+          <button type="button" className="btn" onClick={onCancel}>{t('cancel')}</button>
+          <button type="submit" className={danger ? 'btn danger' : 'btn primary'} disabled={disabled}>{submit}</button>
         </div>
       </form>
     </dialog>
@@ -54,18 +36,8 @@ function Modal({
 }
 
 export function NameDialog({
-  title,
-  label,
-  value,
-  message,
-  onDone,
-}: {
-  title: string;
-  label: string;
-  value: string;
-  message?: string;
-  onDone: (name: string | null) => void;
-}) {
+  title, label, value, message, onDone,
+}: { title: string; label: string; value: string; message?: string; onDone: (name: string | null) => void }) {
   const [name, setName] = useState(value);
   const [error, setError] = useState<string | null>(null);
   const submit = () => {
@@ -89,18 +61,10 @@ export function NameDialog({
 
 export function DeleteDialog({ items, onDone }: { items: Item[]; onDone: (confirmed: boolean) => void }) {
   return (
-    <Modal
-      title={t('deleteTitle')}
-      submit={t('delete')}
-      danger
-      onSubmit={() => onDone(true)}
-      onCancel={() => onDone(false)}
-    >
+    <Modal title={t('deleteTitle')} submit={t('delete')} danger onSubmit={() => onDone(true)} onCancel={() => onDone(false)}>
       <p>{t('deleteWarning')}</p>
       <ul className="namelist">
-        {items.map((i) => (
-          <li key={i.path}>{i.name}</li>
-        ))}
+        {items.map((i) => <li key={i.path}>{i.name}</li>)}
       </ul>
     </Modal>
   );
@@ -112,16 +76,8 @@ export interface Destination {
 }
 
 export function DestinationDialog({
-  items,
-  action,
-  start,
-  onDone,
-}: {
-  items: Item[];
-  action: string;
-  start: string;
-  onDone: (destination: Destination | null) => void;
-}) {
+  items, action, start, onDone,
+}: { items: Item[]; action: string; start: string; onDone: (destination: Destination | null) => void }) {
   const [current, setCurrent] = useState(start);
   const [folders, setFolders] = useState<Item[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -134,15 +90,9 @@ export function DestinationDialog({
     setLoadError(null);
     list(current, abort.signal)
       .then((entries) =>
-        setFolders(
-          entries.filter(
-            (i) => i.isFolder && !items.some((s) => s.isFolder && i.path.startsWith(folder(s.path))),
-          ),
-        ),
+        setFolders(entries.filter((i) => i.isFolder && !items.some((s) => s.isFolder && i.path.startsWith(folder(s.path))))),
       )
-      .catch((e: Error) => {
-        if (e.name !== 'AbortError') setLoadError(e.message);
-      });
+      .catch((e: Error) => { if (e.name !== 'AbortError') setLoadError(e.message); });
     return () => abort.abort();
   }, [current, items]);
 
@@ -162,25 +112,10 @@ export function DestinationDialog({
   };
 
   return (
-    <Modal
-      title={t('choose')}
-      submit={action}
-      disabled={!folders}
-      error={error}
-      onSubmit={submit}
-      onCancel={() => onDone(null)}
-    >
+    <Modal title={t('choose')} submit={action} disabled={!folders} error={error} onSubmit={submit} onCancel={() => onDone(null)}>
       <div className="picker">
         <div className="picker-path">
-          <button
-            type="button"
-            className="btn icon"
-            aria-label={t('up')}
-            disabled={current === '/'}
-            onClick={() => setCurrent(parent(current))}
-          >
-            ↑
-          </button>
+          <button type="button" className="btn icon" aria-label={t('up')} disabled={current === '/'} onClick={() => setCurrent(parent(current))}>↑</button>
           <span className="mono">{display(current)}</span>
         </div>
         <div className="picker-list">
@@ -189,7 +124,10 @@ export function DestinationDialog({
           {folders && folders.length === 0 && <p className="muted">{t('folders')}</p>}
           {folders?.map((f) => (
             <button type="button" key={f.path} onClick={() => setCurrent(f.path)}>
-              <FolderIcon /> {f.name}
+              <svg className="glyph" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1.6 1.5H13a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12z" />
+              </svg>
+              {' '}{f.name}
             </button>
           ))}
         </div>
@@ -201,13 +139,5 @@ export function DestinationDialog({
         </label>
       )}
     </Modal>
-  );
-}
-
-export function FolderIcon() {
-  return (
-    <svg className="glyph" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M1.5 3.5A1.5 1.5 0 0 1 3 2h3.2l1.6 1.5H13a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 13 13.5H3A1.5 1.5 0 0 1 1.5 12z" />
-    </svg>
   );
 }

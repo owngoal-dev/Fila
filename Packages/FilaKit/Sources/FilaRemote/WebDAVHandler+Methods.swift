@@ -3,53 +3,30 @@ import FilaFileOps
 import FilaProtocol
 import Foundation
 
-/// The verbs.
-///
-/// Every one of them reaches the filesystem through `RemoteFileService`, which
-/// selects the privileged or in-process backend. This file never opens,
-/// renames or unlinks a filesystem path itself,
-/// and `FilaGuard` therefore sees a request that arrived over the network the
-/// same way it sees a swipe in the browser.
 extension WebDAVHandler {
-    // MARK: - OPTIONS
-
     func options(on http: HTTPConnection) async throws -> Int {
-        try await respond(http, 200, headers: [
+        // MS-Author-Via: DAV is required for macOS Finder to mount writable.
+        try await sendStatus(http, 200, headers: [
             ("Allow", Self.allowedMethods),
             ("Accept-Ranges", "bytes"),
-            // Without this macOS mounts the volume read-only and offers no
-            // explanation for it anywhere the user can see.
             ("MS-Author-Via", "DAV"),
         ])
-        return 200
     }
 
-    // MARK: - PROPFIND
-
     func propfind(_ request: HTTPRequest, path: String, on http: HTTPConnection) async throws -> Int {
-        // `Depth: infinity` on `/` is a walk of the whole device answered as one
-        // document. Refusing it with the error the specification defines is what
-        // makes a client ask again a level at a time instead of hanging.
         guard request.depth == "0" || request.depth == "1" else {
-            try await respond(
+            return try await sendStatus(
                 http, 403,
                 headers: [("Content-Type", "application/xml; charset=\"utf-8\"")],
                 body: Data(DAVXML.finiteDepthError.utf8),
             )
-            return 403
         }
-
-        // Everything that can fail is asked for before a byte of the reply is
-        // written: once the 207 is on the wire there is no status code left to
-        // change our mind with.
         let details = try await service.details(of: path)
         let isCollection = details.node.isNavigable
         let children = request.depth == "1" && isCollection ? try await service.list(path) : []
 
         try await stream {
-            try await http.write(head(207, headers: [
-                ("Content-Type", "application/xml; charset=\"utf-8\""),
-            ], contentLength: nil))
+            try await http.write(head(207, headers: [("Content-Type", "application/xml; charset=\"utf-8\"")], contentLength: nil))
             try await http.write(Data(DAVXML.multistatusOpen.utf8))
             try await http.write(Data(DAVXML.response(
                 href: RemotePath.href(for: path, root: configuration.root, isCollection: isCollection),
@@ -57,18 +34,10 @@ extension WebDAVHandler {
                 isCollection: isCollection,
             ).utf8))
 
-            // Batched rather than one chunk per entry, and flushed rather than
-            // joined: a directory with a hundred thousand entries is a normal
-            // thing to find on a phone, and neither the string nor the socket
-            // buffer is allowed to grow with it.
             var batch = ""
             for entry in children {
                 batch += DAVXML.response(
-                    href: RemotePath.href(
-                        for: RemotePath.join(path, entry.name),
-                        root: configuration.root,
-                        isCollection: entry.isNavigable,
-                    ),
+                    href: RemotePath.href(for: RemotePath.join(path, entry.name), root: configuration.root, isCollection: entry.isNavigable),
                     node: entry,
                     isCollection: entry.isNavigable,
                 )
@@ -84,81 +53,38 @@ extension WebDAVHandler {
         return 207
     }
 
-    // MARK: - PUT
-
     func put(_ request: HTTPRequest, path requested: String, on http: HTTPConnection) async throws -> Int {
-        // A PUT is an edit of the file at that URL, so a link there is written
-        // through: the file it names gets the bytes and the link stays a
-        // link, as the kernel's own `open` would leave it. `replaceItem`
-        // refuses a link — publishing over one would put a file in its place
-        // and leave the file it names unedited — so the write goes to the
-        // resolved place, and only while that place is inside the share.
         var path = requested
         let named = try? await service.details(of: requested)
         if named?.node.kind == .symbolicLink {
             guard let resolved = await service.resolvedPath(of: requested), await isServed(resolved) else {
-                try await respond(http, 403, close: true)
-                return 403
+                return try await sendStatus(http, 403, close: true)
             }
             path = resolved
         }
         let parent = RemotePath.parent(of: path)
-        // A PUT into a directory that does not exist is a 409 and never an
-        // implicit `mkdir -p`: the client asked for one thing and inventing the
-        // rest of the tree for it is how a typo becomes a directory at `/`.
         guard let holder = try? await service.details(of: parent), holder.node.isNavigable else {
-            try await respond(http, 409)
-            return 409
+            return try await sendStatus(http, 409)
         }
         let exclusive: Bool
         if let condition = request.header("if-none-match") {
-            guard condition.trimmed == "*" else {
-                try await respond(http, 412, close: true)
-                return 412
-            }
+            guard condition.trimmed == "*" else { return try await sendStatus(http, 412, close: true) }
             exclusive = true
         } else {
             exclusive = false
         }
         let existing = try? await service.details(of: path)
-        // A link occupies its name even when what it names is missing, as
-        // `O_EXCL` holds it does.
-        if exclusive && (existing != nil || named != nil) {
-            try await respond(http, 412, close: true)
-            return 412
-        }
+        if exclusive && (existing != nil || named != nil) { return try await sendStatus(http, 412, close: true) }
         if let existing, existing.node.isNavigable {
-            try await respond(http, 405, headers: [("Allow", Self.allowedMethods)])
-            return 405
+            return try await sendStatus(http, 405, headers: [("Allow", Self.allowedMethods)])
         }
-        guard request.isChunked || request.contentLength != nil else {
-            try await respond(http, 411, close: true)
-            return 411
-        }
-        if request.expectsContinue {
-            try await http.write(head(100, contentLength: nil))
-        }
+        guard request.isChunked || request.contentLength != nil else { return try await sendStatus(http, 411, close: true) }
+        if request.expectsContinue { try await http.write(head(100, contentLength: nil)) }
 
-        // The same shape as every other write in this app: a temporary beside
-        // the target, then `replaceItem`, which carries the original's mode,
-        // owner, creation time, ACLs, xattrs and flags across and `rename(2)`s.
-        // A truncating write here would let a dropped Wi-Fi connection halve a
-        // system plist.
         let temporary = RemotePath.join(parent, ".fila-tmp-\(UUID().uuidString)")
-        // Keep incomplete uploads private; publication applies the new-file
-        // defaults or preserves the existing destination’s metadata.
-        let descriptor = try await service.open(
-            temporary,
-            flags: O_CREAT | O_EXCL | O_WRONLY,
-            mode: 0o600,
-        )
+        let descriptor = try await service.open(temporary, flags: O_CREAT | O_EXCL | O_WRONLY, mode: 0o600)
 
-        // Two `do` blocks, and the split is not cosmetic. The descriptor has to
-        // be closed exactly once, and `replaceItem` is a round trip: a single
-        // block that closed on the way out and again in its `catch` would close
-        // a number that another connection — or a download's write — has
-        // already been handed by the kernel in between. That is somebody else's
-        // file being written to, not an error.
+        // Close descriptor exactly once before awaiting replaceItem so the fd number cannot be double-closed.
         do {
             let sink: (Data) throws -> Void = { try Self.write($0, to: descriptor) }
             if request.isChunked {
@@ -167,9 +93,7 @@ extension WebDAVHandler {
                 try await http.drainBody(count: request.contentLength ?? 0, into: sink)
             }
             while fsync(descriptor) != 0 {
-                if errno != EINTR {
-                    throw FilaFailure(code: .operationFailed, systemError: errno, path: path)
-                }
+                if errno != EINTR { throw FilaFailure(code: .operationFailed, systemError: errno, path: path) }
             }
         } catch {
             close(descriptor)
@@ -180,9 +104,6 @@ extension WebDAVHandler {
 
         do {
             if exclusive {
-                // The backend publishes with RENAME_EXCL. A file arriving
-                // during this upload must remain untouched, even after the
-                // earlier existence check succeeded.
                 try await service.setAttributes(.newItemDefaults, at: temporary)
                 try await service.rename(temporary, to: path, exclusive: true)
             } else {
@@ -192,159 +113,63 @@ extension WebDAVHandler {
             await discard(temporary)
             throw error
         }
-
-        let status = existing == nil ? 201 : 204
-        try await respond(http, status)
-        return status
+        return try await sendStatus(http, existing == nil ? 201 : 204)
     }
 
-    /// Removes a temporary a failed operation left behind. Best effort — the
-    /// request has already failed and the client is about to be told so — and
-    /// permanently rather than to the trash: nobody wants a dotfile from a
-    /// broken upload in there, and it was never anything the user had.
     private func discard(_ temporary: String) async {
         try? await service.run(JobRequest(kind: .delete, sources: [temporary]))
     }
 
-    // MARK: - DELETE
-
     func delete(_: HTTPRequest, path: String, on http: HTTPConnection) async throws -> Int {
-        // The daemon refuses the volume root anyway; this is here so a
-        // restricted root — the harness's scratch directory — is refused too.
-        guard path != configuration.root else {
-            try await respond(http, 403)
-            return 403
-        }
-        // Asked before the job rather than left to `removefile`'s ENOENT.
-        // A mounted Finder window probes for `.DS_Store` and `._` files it has
-        // never written, and every probe would otherwise open a delete job and
-        // leave a failed row in the transfers list.
+        guard path != configuration.root else { return try await sendStatus(http, 403) }
         _ = try await service.details(of: path)
-        // WebDAV has no Put Back flow. The browser confirms permanent deletion,
-        // independently of the app's preference for its own file browser.
         try await service.run(JobRequest(kind: .delete, sources: [path], useTrash: false))
-        try await respond(http, 204)
-        return 204
+        return try await sendStatus(http, 204)
     }
-
-    // MARK: - MKCOL
 
     func mkcol(_: HTTPRequest, path: String, on http: HTTPConnection) async throws -> Int {
         guard let holder = try? await service.details(of: RemotePath.parent(of: path)), holder.node.isNavigable else {
-            try await respond(http, 409)
-            return 409
+            return try await sendStatus(http, 409)
         }
         do {
             try await service.create(.directory, at: path)
         } catch let failure as FilaFailure where failure.systemError == EEXIST {
-            try await respond(http, 405, headers: [("Allow", Self.allowedMethods)])
-            return 405
+            return try await sendStatus(http, 405, headers: [("Allow", Self.allowedMethods)])
         }
-        try await respond(http, 201)
-        return 201
+        return try await sendStatus(http, 201)
     }
 
-    // MARK: - MOVE / COPY
-
     func move(_ request: HTTPRequest, path: String, on http: HTTPConnection) async throws -> Int {
-        guard let destination = destination(of: request) else {
-            try await respond(http, 400)
-            return 400
-        }
-        // The share itself is not something a client may move away, as it
-        // may not delete it.
-        guard path != configuration.root else {
-            try await respond(http, 403)
-            return 403
-        }
-        guard destination != configuration.root, await isServed(destination) else {
-            try await respond(http, 403)
-            return 403
+        guard let destination = destination(of: request) else { return try await sendStatus(http, 400) }
+        guard path != configuration.root, destination != configuration.root, await isServed(destination) else {
+            return try await sendStatus(http, 403)
         }
         let occupied = await exists(destination)
-        guard request.allowsOverwrite || !occupied else {
-            try await respond(http, 412)
-            return 412
-        }
-
+        guard request.allowsOverwrite || !occupied else { return try await sendStatus(http, 412) }
         do {
-            // Exclusive when the client said not to overwrite, so the answer
-            // comes from the kernel rather than from the check above — which is
-            // already stale by the time the rename runs.
             try await service.rename(path, to: destination, exclusive: !request.allowsOverwrite)
         } catch let failure as FilaFailure where failure.systemError == EEXIST {
-            try await respond(http, 412)
-            return 412
+            return try await sendStatus(http, 412)
         } catch let failure as FilaFailure where failure.systemError == EINVAL {
-            // `rename(2)`'s answer to a folder moved into itself: a move the
-            // resource does not allow, which RFC 4918 calls 403.
-            try await respond(http, 403)
-            return 403
+            return try await sendStatus(http, 403)
         } catch let failure as FilaFailure where failure.systemError == EXDEV {
-            // Different volumes. `rename(2)` cannot, `copyfile(3)` can, and the
-            // daemon's move job is the thing that knows which.
             try await transfer(.move, from: path, to: destination, overwrite: request.allowsOverwrite)
         }
-        let status = occupied ? 204 : 201
-        try await respond(http, status)
-        return status
+        return try await sendStatus(http, occupied ? 204 : 201)
     }
 
     func copy(_ request: HTTPRequest, path: String, on http: HTTPConnection) async throws -> Int {
-        guard let destination = destination(of: request) else {
-            try await respond(http, 400)
-            return 400
-        }
-        guard destination != configuration.root, await isServed(destination) else {
-            try await respond(http, 403)
-            return 403
-        }
+        guard let destination = destination(of: request) else { return try await sendStatus(http, 400) }
+        guard destination != configuration.root, await isServed(destination) else { return try await sendStatus(http, 403) }
         let occupied = await exists(destination)
-        guard request.allowsOverwrite || !occupied else {
-            try await respond(http, 412)
-            return 412
-        }
+        guard request.allowsOverwrite || !occupied else { return try await sendStatus(http, 412) }
         try await transfer(.copy, from: path, to: destination, overwrite: request.allowsOverwrite)
-        let status = occupied ? 204 : 201
-        try await respond(http, status)
-        return status
+        return try await sendStatus(http, occupied ? 204 : 201)
     }
 
-    /// Whether anything is at `path`.
-    ///
-    /// Only ever used to choose between 201 and 204 and to refuse an
-    /// `Overwrite: F` early. It is never what actually protects the
-    /// destination — the exclusive rename inside the operation is, because this
-    /// answer is stale the moment it arrives.
-    private func exists(_ path: String) async -> Bool {
-        await (try? service.details(of: path)) != nil
-    }
+    private func exists(_ path: String) async -> Bool { await (try? service.details(of: path)) != nil }
 
-    /// Copy or move one node to an exact path.
-    ///
-    /// The daemon's jobs land their sources *in* a directory under their own
-    /// names, and WebDAV names the result exactly — `COPY` is how Finder
-    /// duplicates a file, and the duplicate is not called the same thing. So
-    /// the work lands in a staging directory beside the destination and is then
-    /// renamed into place: same directory, so the rename is atomic, and no name
-    /// but the one the client asked for is ever occupied on the way.
-    ///
-    /// The alternative — copying straight into the destination's parent and
-    /// renaming afterwards — would clobber whatever already sits at the
-    /// source's own name there, which for a duplicate is the original.
-    ///
-    /// **A `.move` has already destroyed the source by the time the rename
-    /// runs** — the daemon's move job copies the tree and then removes it — so
-    /// between those two lines the staging directory holds the user's only
-    /// copy. Everything the failure path does is shaped by that: it puts the
-    /// staged tree back where it came from, and it deletes the staging
-    /// directory only once it is empty.
-    private func transfer(
-        _ kind: FilaJobKind,
-        from source: String,
-        to destination: String,
-        overwrite: Bool,
-    ) async throws {
+    private func transfer(_ kind: FilaJobKind, from source: String, to destination: String, overwrite: Bool) async throws {
         let staging = RemotePath.join(RemotePath.parent(of: destination), ".fila-dav-\(UUID().uuidString)")
         let staged = RemotePath.join(staging, RemotePath.name(of: source))
         try await service.create(.directory, at: staging)
@@ -355,25 +180,9 @@ extension WebDAVHandler {
             await unstage(staged, back: kind == .move ? source : nil, removing: staging)
             throw error
         }
-        // Empty now: the rename took the one entry out of it.
         try? await service.run(JobRequest(kind: .delete, sources: [staging]))
     }
 
-    /// Undoes a `transfer` that failed part-way.
-    ///
-    /// `origin` is non-nil only for a move, whose source may already be gone.
-    /// The staged tree is put back there first, and the staging directory is
-    /// removed only if that succeeded — a recursive delete over the user's only
-    /// copy is the one thing this must never do, so when it cannot be returned
-    /// it is left where it is for them to find.
-    ///
-    /// Two failures leave nothing to return. A move that failed while copying
-    /// published nothing, so there is no staged tree and the source is whole.
-    /// One stopped after the copy may also have left the source in place —
-    /// whole if it stopped before the removal, partly removed if the removal
-    /// failed — and nothing here can tell those apart, so the complete copy
-    /// stays, and the line says where it is and that the original may be
-    /// incomplete rather than claiming it was moved.
     private func unstage(_ staged: String, back origin: String?, removing staging: String) async {
         if let origin, await !isAbsent(staged) {
             do {
@@ -390,19 +199,10 @@ extension WebDAVHandler {
         try? await service.run(JobRequest(kind: .delete, sources: [staging]))
     }
 
-    /// True only when the backend says there is nothing at `path`. Any other
-    /// failure — a dropped link among them — is not evidence that a staged
-    /// tree is gone, and deleting staging on the strength of it could delete
-    /// the user's only copy.
     private func isAbsent(_ path: String) async -> Bool {
-        do {
-            _ = try await service.details(of: path)
-            return false
-        } catch let failure as FilaFailure {
-            return failure.systemError == ENOENT
-        } catch {
-            return false
-        }
+        do { _ = try await service.details(of: path); return false }
+        catch let failure as FilaFailure { return failure.systemError == ENOENT }
+        catch { return false }
     }
 
     private func destination(of request: HTTPRequest) -> String? {
@@ -412,8 +212,7 @@ extension WebDAVHandler {
                   let host = request.header("host"),
                   let local = URLComponents(string: "http://" + host),
                   target.scheme?.lowercased() == "http",
-                  target.user == nil, target.password == nil,
-                  target.query == nil, target.fragment == nil,
+                  target.user == nil, target.password == nil, target.query == nil, target.fragment == nil,
                   let targetHost = target.host, let localHost = local.host,
                   targetHost.lowercased() == localHost.lowercased(),
                   (target.port ?? 80) == (local.port ?? 80) else { return nil }
@@ -423,16 +222,8 @@ extension WebDAVHandler {
         return RemotePath.filesystemPath(for: header, root: configuration.root)
     }
 
-    // MARK: - Bytes
-
-    /// Once a reply's head is on the wire there is no status code left to send,
-    /// so anything that fails from here is the connection and nothing else.
     func stream(_ body: () async throws -> Void) async throws {
-        do {
-            try await body()
-        } catch {
-            throw HTTPFailure.closed
-        }
+        do { try await body() } catch { throw HTTPFailure.closed }
     }
 
     static func write(_ data: Data, to descriptor: Int32) throws {
@@ -443,14 +234,10 @@ extension WebDAVHandler {
             while written < raw.count {
                 let put = Darwin.write(descriptor, base + written, raw.count - written)
                 if put < 0 {
-                    if errno == EINTR {
-                        continue
-                    }
+                    if errno == EINTR { continue }
                     throw FilaFailure(code: .operationFailed, systemError: errno)
                 }
-                if put == 0 {
-                    throw FilaFailure(code: .operationFailed, systemError: ENOSPC)
-                }
+                if put == 0 { throw FilaFailure(code: .operationFailed, systemError: ENOSPC) }
                 written += put
             }
         }

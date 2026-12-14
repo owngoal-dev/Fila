@@ -3,10 +3,6 @@
     import Then
     import UIKit
 
-    /// A fixed-icon row for a catalogue item: an app, a song. The image owns a
-    /// 30-point square whatever the artwork or the type size, and artwork that
-    /// arrives late lands only if the cell still shows the row it was asked
-    /// for.
     public final class BackendRowCell: UICollectionViewListCell {
         public let iconView = UIImageView()
         private let nameLabel = UILabel()
@@ -19,9 +15,7 @@
         }
 
         @available(*, unavailable)
-        public required init?(coder _: NSCoder) {
-            fatalError("not supported")
-        }
+        public required init?(coder _: NSCoder) { fatalError("not supported") }
 
         override public func prepareForReuse() {
             super.prepareForReuse()
@@ -59,18 +53,9 @@
                 $0.spacing = FilaUI.Spacing.medium
             }
             contentView.addSubview(row)
-            iconView.snp.makeConstraints { make in
-                make.size.equalTo(FilaUI.IconSize.file)
-            }
-            row.snp.makeConstraints { make in
-                make.edges.equalTo(contentView.layoutMarginsGuide)
-            }
-            separatorLayoutGuide.snp.makeConstraints { make in
-                make.leading.equalTo(nameLabel)
-            }
-            // One element: the whole row is one sentence, and the icon says
-            // nothing the name does not. Without this the label set in
-            // `configure` is never read and the two labels are two stops.
+            iconView.snp.makeConstraints { $0.size.equalTo(FilaUI.IconSize.file) }
+            row.snp.makeConstraints { $0.edges.equalTo(contentView.layoutMarginsGuide) }
+            separatorLayoutGuide.snp.makeConstraints { $0.leading.equalTo(nameLabel) }
             isAccessibilityElement = true
             accessibilityTraits = .button
         }
@@ -88,9 +73,6 @@
             accessibilityLabel = [name, detail].compactMap(\.self).joined(separator: ", ")
         }
 
-        /// Application artwork for `identifier`: whatever is cached paints now,
-        /// the rest arrives from `artwork` and lands only if the cell still shows
-        /// this row.
         public func showApplicationIcon(_ identifier: String, artwork: any ApplicationArtwork) {
             let token = UUID()
             artworkToken = token
@@ -105,7 +87,6 @@
             }
         }
 
-        /// Square artwork with rounded corners, the way a song's cover is drawn.
         public func showCover(_ image: UIImage?, placeholder: UIImage?) {
             iconView.image = image ?? placeholder
             iconView.contentMode = image == nil ? .scaleAspectFit : .scaleAspectFill

@@ -2,21 +2,10 @@ import SPIndicator
 import Then
 import UIKit
 
-/// Queued operation feedback rendered and animated by SPIndicator. The window
-/// keeps a completed operation visible across navigation, sheets, and alerts;
-/// touches outside the indicator continue to the screen below it.
-///
-/// One line, and nothing to press. An indicator has no room for a control that
-/// reads as one, and the second half of "Moved to Trash · Put Back" was a label
-/// people took for a button. Undo lives on its task row, which has an actual
-/// button and is still there a minute later.
 @MainActor
 enum Toast {
-    static func show(_ title: String) {
-        presenter.enqueue(title)
-    }
-
     private static let presenter = Presenter()
+    static func show(_ title: String) { presenter.enqueue(title) }
 }
 
 @MainActor
@@ -40,11 +29,7 @@ private final class Presenter {
             .compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive })
         else {
-            guard attempt < Self.sceneAttempts else {
-                // The Tasks list retains the same result when no scene appears.
-                queue.removeAll()
-                return
-            }
+            guard attempt < Self.sceneAttempts else { queue.removeAll(); return }
             waiting = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 guard !Task.isCancelled else { return }
@@ -57,12 +42,10 @@ private final class Presenter {
         let host = PassthroughWindow(windowScene: scene).then {
             $0.windowLevel = .alert + 1
             $0.backgroundColor = .clear
+            $0.rootViewController = UIViewController().then { $0.view.backgroundColor = .clear }
+            $0.isHidden = false
+            $0.layoutIfNeeded()
         }
-        let root = UIViewController()
-        root.view.backgroundColor = .clear
-        host.rootViewController = root
-        host.isHidden = false
-        host.layoutIfNeeded()
         window = host
 
         let indicator = SPIndicatorView(title: title, message: nil, preset: .done).then {
@@ -70,8 +53,8 @@ private final class Presenter {
             $0.titleLabel?.numberOfLines = 1
             $0.isAccessibilityElement = true
             $0.accessibilityLabel = title
+            $0.presentWindow = host
         }
-        indicator.presentWindow = host
         self.indicator = indicator
         indicator.present(duration: 3, haptic: .none) { [weak self, weak indicator] in
             guard let self, self.indicator === indicator else { return }
@@ -87,9 +70,6 @@ private final class Presenter {
 private final class PassthroughWindow: UIWindow {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
-        if hit === self || hit === rootViewController?.view {
-            return nil
-        }
-        return hit
+        return hit === self || hit === rootViewController?.view ? nil : hit
     }
 }

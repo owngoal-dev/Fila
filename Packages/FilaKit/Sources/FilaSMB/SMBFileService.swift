@@ -4,26 +4,13 @@ import FilaLog
 import Foundation
 import SMBClient
 
-/// The neutral file contract over one SMB share.
-///
-/// Every path is relative to the share root and goes on the wire as
-/// backslash-joined components; nothing here resolves, normalises or cases
-/// a name, and a component the protocol could read as more than a name is
-/// refused before it leaves the process. A directory is listed one server
-/// response at a time and a file is read in bounded chunks straight into
-/// the caller's descriptor, so no operation holds more than one response
-/// in memory whatever the size on the other end.
 public final class SMBFileService: FileService, @unchecked Sendable {
-    /// The most read in one request. Servers offer up to 8 MiB; one
-    /// megabyte keeps a transfer's memory flat and its cancellation prompt.
     public static let readChunk: UInt32 = 1 << 20
+    private static let reserved: Set<Character> = ["\\", ":", "*", "?", "\"", "<", ">", "|"]
+    private static let fileTimeEpochOffset: Double = 11_644_473_600
 
     let connection: SMBConnection
-    /// What `changes(in:)` polls through. Main-actor, as every observation
-    /// owner is: the subscriptions are UI state.
     public let observation: RemoteDirectoryObservation
-    /// The session-loss handler's token; the connection owns the
-    /// installed-once state, so this class carries no mutable state.
     private let lostHandlerToken = UUID()
 
     init(connection: SMBConnection, observation: RemoteDirectoryObservation) {
@@ -31,7 +18,6 @@ public final class SMBFileService: FileService, @unchecked Sendable {
         self.observation = observation
     }
 
-    /// A service over `profile` with `password`, polling every `interval`.
     public convenience init(
         profile: SMBProfile,
         password: String?,
@@ -40,23 +26,15 @@ public final class SMBFileService: FileService, @unchecked Sendable {
         requestTimeout: TimeInterval = 30,
     ) {
         let configuration = SMBConnection.Configuration(
-            host: profile.host,
-            port: profile.port,
-            share: profile.share,
-            domain: profile.domain,
-            username: profile.username,
-            password: password,
+            host: profile.host, port: profile.port, share: profile.share,
+            domain: profile.domain, username: profile.username, password: password,
         )
         self.init(
-            connection: SMBConnection(
-                configuration: configuration, connectTimeout: connectTimeout, requestTimeout: requestTimeout,
-            ),
+            connection: SMBConnection(configuration: configuration, connectTimeout: connectTimeout, requestTimeout: requestTimeout),
             observation: RemoteDirectoryObservation(interval: pollInterval),
         )
     }
 
-    /// Starts watching the session: a lost session ends every change
-    /// stream so its subscribers list again on a fresh one. Idempotent.
     func installObservation() async {
         let observation = observation
         await connection.installLostHandler(lostHandlerToken) { reason in
@@ -64,20 +42,13 @@ public final class SMBFileService: FileService, @unchecked Sendable {
         }
     }
 
-    /// Closes the session and ends every change stream: what the backend
-    /// does when its profile is edited away or removed.
     public func disconnect() async {
         await connection.close()
         await MainActor.run { observation.finishAll(throwing: SMBError.disconnected) }
     }
 
-    /// Hints subscribers of `directories` that this process changed them.
     @MainActor
-    public func invalidate(_ directories: [ServicePath]) {
-        observation.invalidate(directories.map(\.description))
-    }
-
-    // MARK: - FileService
+    public func invalidate(_ directories: [ServicePath]) { observation.invalidate(directories.map(\.description)) }
 
     public func list(_ directory: ServicePath) async throws -> FileListing {
         let wire = try Self.wirePath(directory)
@@ -85,29 +56,17 @@ public final class SMBFileService: FileService, @unchecked Sendable {
         let connection = connection
         return FileListing {
             let cursor = ListingCursor(connection: connection, wire: wire)
-            return FileListing.Source(
-                next: { try await cursor.next() },
-                close: { await cursor.close() },
-            )
+            return FileListing.Source(next: { try await cursor.next() }, close: { await cursor.close() })
         }
     }
 
-    /// The node at `path` itself, as the listing describes it: a reparse
-    /// point is opened as itself, not followed, so a junction chosen for a
-    /// move is a link to the transfer and its target is never walked. A
-    /// reparse point's tag is asked for, so a deduplicated file or a cloud
-    /// placeholder is still the file it reads as.
     public func details(_ path: ServicePath) async throws -> FileEntry {
         let wire = try Self.wirePath(path)
         let (stat, tag) = try await connection.perform("details", path: path.description) { client -> (Create.Response, UInt32?) in
             let stat = try await client.session.nodeStat(path: wire)
             guard stat.fileAttributes.contains(.reparsePoint) else { return (stat, nil) }
-            do {
-                return try await (stat, client.session.reparseTag(path: wire))
-            } catch is ErrorResponse {
-                // A server that will not say: the link it may be.
-                return (stat, nil)
-            }
+            do { return try await (stat, client.session.reparseTag(path: wire)) }
+            catch is ErrorResponse { return (stat, nil) }
         }
         let attributes = stat.fileAttributes
         return FileEntry(
@@ -119,20 +78,12 @@ public final class SMBFileService: FileService, @unchecked Sendable {
         )
     }
 
-    public func copyContents(
-        of path: ServicePath,
-        to descriptor: Int32,
-        progress: @escaping @Sendable (TransferProgress) -> Void,
-    ) async throws {
+    public func copyContents(of path: ServicePath, to descriptor: Int32, progress: @escaping @Sendable (TransferProgress) -> Void) async throws {
         let wire = try Self.wirePath(path)
         let handle = try await connection.perform("open", path: path.description) { client in
             let response = try await client.session.create(
-                desiredAccess: [.genericRead],
-                fileAttributes: [],
-                shareAccess: [.read],
-                createDisposition: .open,
-                createOptions: [],
-                name: wire,
+                desiredAccess: [.genericRead], fileAttributes: [], shareAccess: [.read],
+                createDisposition: .open, createOptions: [], name: wire,
             )
             return SMBConnection.Handle(client: client, fileId: response.fileId, size: response.endOfFile)
         }
@@ -148,21 +99,17 @@ public final class SMBFileService: FileService, @unchecked Sendable {
                     let response = try await client.session.read(fileId: handle.fileId, offset: start, length: chunkLength)
                     return ReadChunk(data: response.buffer, endOfFile: NTStatus(response.header.status) == .endOfFile)
                 }
-                if chunk.data.isEmpty {
-                    break
-                }
+                if chunk.data.isEmpty { break }
                 try Self.write(chunk.data, to: descriptor)
                 offset += UInt64(chunk.data.count)
                 progress(TransferProgress(completed: Int64(clamping: offset), expected: expected))
-                if chunk.endOfFile {
-                    break
-                }
+                if chunk.endOfFile { break }
             }
         } catch {
-            await close(handle)
+            await connection.closeHandle(handle)
             throw error
         }
-        await close(handle)
+        await connection.closeHandle(handle)
     }
 
     public func changes(in directory: ServicePath) async throws -> AsyncThrowingStream<Void, Error> {
@@ -170,68 +117,38 @@ public final class SMBFileService: FileService, @unchecked Sendable {
         await installObservation()
         let connection = connection
         return await observation.subscribe(directory.description) {
-            // Through a reparse point rather than of it, unlike `details`:
-            // a folder reached through a junction changes where it points.
-            let stat = try await connection.perform("details", path: directory.description) { client in
-                try await client.fileStat(path: wire)
-            }
-            // What moves when an entry is added, removed or renamed. A
-            // server that reports no time reports nothing to compare, and
-            // the poll then never hints; the listing on appearance and the
-            // app's own operations still refresh such a folder.
+            let stat = try await connection.perform("details", path: directory.description) { try await $0.fileStat(path: wire) }
             return "\(Self.date(stat.lastWriteTime)?.timeIntervalSince1970 ?? 0)"
         }
     }
-
-    // MARK: - Pieces
 
     private struct ReadChunk: Sendable {
         let data: Data
         let endOfFile: Bool
     }
 
-    private func close(_ handle: SMBConnection.Handle) async {
-        await connection.closeHandle(handle)
-    }
-
-    /// The wire form of `path`: components joined with `\`, empty at the
-    /// root. A component is refused when SMB could read it as more than
-    /// one name.
     static func wirePath(_ path: ServicePath) throws -> String {
-        for component in path.components {
-            guard !component.contains(where: { Self.reserved.contains($0) }) else {
-                throw SMBError.invalidName(component)
-            }
+        for component in path.components where component.contains(where: { Self.reserved.contains($0) }) {
+            throw SMBError.invalidName(component)
         }
         return path.components.joined(separator: "\\")
     }
 
-    private static let reserved: Set<Character> = ["\\", ":", "*", "?", "\"", "<", ">", "|"]
-
-    /// Seconds between the FILETIME epoch (1601) and the Unix one.
-    private static let fileTimeEpochOffset: Double = 11_644_473_600
-
-    /// A FILETIME of zero is "no time", not 1601.
     static func date(_ date: Date) -> Date? {
         date.timeIntervalSince1970 <= -fileTimeEpochOffset + 1 ? nil : date
     }
 
-    /// The same, from the raw 100-nanosecond count the listing carries.
     static func date(fileTime raw: UInt64) -> Date? {
-        guard raw != 0 else { return nil }
-        return Date(timeIntervalSince1970: Double(raw) / 10_000_000 - fileTimeEpochOffset)
+        raw == 0 ? nil : Date(timeIntervalSince1970: Double(raw) / 10_000_000 - fileTimeEpochOffset)
     }
 
-    /// Every byte of `data`, retrying a short or interrupted write.
     static func write(_ data: Data, to descriptor: Int32) throws {
         try data.withUnsafeBytes { buffer in
             var written = 0
             while written < buffer.count {
                 let result = Darwin.write(descriptor, buffer.baseAddress! + written, buffer.count - written)
                 if result < 0 {
-                    if errno == EINTR {
-                        continue
-                    }
+                    if errno == EINTR { continue }
                     throw SMBError.descriptorWrite(code: errno)
                 }
                 written += result
@@ -241,9 +158,6 @@ public final class SMBFileService: FileService, @unchecked Sendable {
 }
 
 public enum SMBShares {
-    /// The disk shares on `profile`'s server for its account with
-    /// `password`, for the setup screen; the profile's own share need not
-    /// exist yet. See `SMBConnection.listShares`.
     public static func list(profile: SMBProfile, password: String?, timeout: TimeInterval = 20) async throws -> [String] {
         try await SMBConnection.listShares(SMBConnection.Configuration(
             host: profile.host, port: profile.port, share: profile.share,
@@ -252,12 +166,6 @@ public enum SMBShares {
     }
 }
 
-/// One directory's pages, pulled one server response at a time.
-///
-/// The handle opens on the first `next` and closes when the server says
-/// there is nothing more, when the consumer stops, or when the session it
-/// belongs to is retired — in which case the next page fails as
-/// `disconnected` and the consumer lists again on the new session.
 actor ListingCursor {
     private let connection: SMBConnection
     private let wire: String
@@ -273,8 +181,7 @@ actor ListingCursor {
     func next() async throws -> [FileEntry]? {
         guard !finished else { return nil }
         let handle = try await open()
-        let wire = wire
-        let restart = restart
+        let wire = wire, restart = restart
         let page = try await connection.perform("list", on: handle, path: wire) { client in
             let page = try await client.session.queryDirectoryPage(fileId: handle.fileId, restart: restart)
             return ListingPage(files: page.files.map(SMBEntry.init), hasMore: page.hasMore)
@@ -284,9 +191,7 @@ actor ListingCursor {
         if !page.hasMore {
             finished = true
             await close()
-            if entries.isEmpty {
-                return nil
-            }
+            if entries.isEmpty { return nil }
         }
         return entries
     }
@@ -299,18 +204,12 @@ actor ListingCursor {
     }
 
     private func open() async throws -> SMBConnection.Handle {
-        if let handle {
-            return handle
-        }
+        if let handle { return handle }
         let wire = wire
         let handle = try await connection.perform("open", path: wire) { client in
             let response = try await client.session.create(
-                desiredAccess: [.readData, .readAttributes, .synchronize],
-                fileAttributes: [.directory],
-                shareAccess: [.read, .write, .delete],
-                createDisposition: .open,
-                createOptions: [.directoryFile],
-                name: wire,
+                desiredAccess: [.readData, .readAttributes, .synchronize], fileAttributes: [.directory],
+                shareAccess: [.read, .write, .delete], createDisposition: .open, createOptions: [.directoryFile], name: wire,
             )
             return SMBConnection.Handle(client: client, fileId: response.fileId, size: 0)
         }
@@ -324,7 +223,6 @@ private struct ListingPage: Sendable {
     let hasMore: Bool
 }
 
-/// One directory entry as the server sent it, mapped once.
 struct SMBEntry: Sendable {
     let name: String
     let entry: FileEntry
@@ -341,16 +239,8 @@ struct SMBEntry: Sendable {
         )
     }
 
-    /// What a node with `attributes` is, for the listing and for `details`
-    /// alike. `reparseTag` is the tag of a reparse point when it was asked
-    /// for; only a name-surrogate tag (a symlink, a junction, a mount
-    /// point) names another node. Any other, such as a deduplicated file
-    /// or a cloud placeholder, is the file or folder it reads as.
     static func kind(_ attributes: FileAttributes, reparseTag: UInt32? = nil) -> FileEntry.Kind {
         if attributes.contains(.reparsePoint), reparseTag.map({ $0 & 0x2000_0000 != 0 }) ?? true {
-            // Something the server follows on our behalf. Without the tag,
-            // which a listing does not carry, every reparse point is taken
-            // for one; what it opens as is known.
             .symbolicLink(resolved: attributes.contains(.directory) ? .directory : .file)
         } else if attributes.contains(.directory) {
             .directory

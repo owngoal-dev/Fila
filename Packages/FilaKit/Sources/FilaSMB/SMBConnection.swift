@@ -3,25 +3,6 @@ import FilaLog
 import Foundation
 import SMBClient
 
-/// One authenticated session to one share, and the rules every request on
-/// it follows.
-///
-/// **One request at a time.** The vendor's session numbers its messages and
-/// serialises its transport, but neither is safe to interleave from two
-/// tasks, so every request — a directory page, a read, a close — waits for
-/// the one before it. A listing does not hold the turn between pages: the
-/// handle stays open on the server while another request runs, which is
-/// what lets a details call land while a large directory streams.
-///
-/// **A request that outlives its budget retires the session.** The vendor
-/// has no cancel and no timeout: a request whose reply never comes would
-/// wait forever, and a task cancelled while it waits cannot make it stop.
-/// Closing the TCP connection can, so that is what a timeout does, and what
-/// a cancellation does once its request has had `cancellationGrace` to
-/// answer. Every handle opened on that session is then gone; the next
-/// request opens a fresh session, and whoever held a handle hears
-/// `disconnected` and starts over. A request cancelled before it was sent
-/// sends nothing and touches nothing: the session is everyone's.
 actor SMBConnection {
     struct Configuration: Sendable {
         var host: String
@@ -32,8 +13,6 @@ actor SMBConnection {
         var password: String?
     }
 
-    /// A file or directory open on one session. Useless after that session
-    /// was retired, which is why it remembers which one.
     struct Handle: @unchecked Sendable {
         let client: SMBClient
         let fileId: Data
@@ -41,20 +20,9 @@ actor SMBConnection {
     }
 
     nonisolated let configuration: Configuration
-    /// How long a connection may take to come up, and a request to answer.
     nonisolated let connectTimeout: TimeInterval
     private(set) var requestTimeout: TimeInterval
-    /// How long a request already on the wire may still answer after its
-    /// caller was cancelled, before the session is closed to bring it back.
-    /// Short: the reply to a small request is usually moments away, and
-    /// closing the session fails every other transfer on it.
     nonisolated let cancellationGrace: TimeInterval
-
-    /// For tests that need a request to outlive its budget on a fast
-    /// network; production keeps the one it was built with.
-    func setRequestTimeout(_ timeout: TimeInterval) {
-        requestTimeout = timeout
-    }
 
     private var client: SMBClient?
     private var busy = false
@@ -73,78 +41,45 @@ actor SMBConnection {
         self.cancellationGrace = cancellationGrace
     }
 
-    /// Told when the session is retired for a reason other than the caller
-    /// asking: a timeout, a dropped connection. Observation ends its
-    /// streams from here.
+    func setRequestTimeout(_ timeout: TimeInterval) { requestTimeout = timeout }
+
     func onSessionLost(_ handler: @escaping @Sendable (SMBError) -> Void) -> UUID {
         let token = UUID()
         lostHandlers[token] = handler
         return token
     }
 
-    /// `onSessionLost` under a caller-owned token, installed once: a
-    /// second call with the same token keeps the first handler, so an
-    /// owner needs no state of its own to make the installation idempotent.
     func installLostHandler(_ token: UUID, _ handler: @escaping @Sendable (SMBError) -> Void) {
-        guard lostHandlers[token] == nil else { return }
-        lostHandlers[token] = handler
+        if lostHandlers[token] == nil { lostHandlers[token] = handler }
     }
 
-    func removeLostHandler(_ token: UUID) {
-        lostHandlers[token] = nil
-    }
+    func removeLostHandler(_ token: UUID) { lostHandlers[token] = nil }
 
-    /// Closes `handle` on the server whatever the caller's cancellation
-    /// state. A close is cleanup: the transfer or listing that was
-    /// cancelled must not leave its handle open for the life of the
-    /// session, so the request runs in a task of its own that inherits no
-    /// cancellation, and the caller waits for it. A handle on a retired
-    /// session is already closed and fails silently.
     nonisolated func closeHandle(_ handle: Handle) async {
-        let close = Task.detached { [self] in
-            _ = try await perform("close", on: handle) { client in
-                try await client.session.close(fileId: handle.fileId)
-            }
-        }
-        _ = try? await close.value
+        _ = try? await Task.detached { [self] in
+            try await perform("close", on: handle) { try await $0.session.close(fileId: handle.fileId) }
+        }.value
     }
 
-    /// Closes the session, if any, and tells nobody: what the owner does
-    /// when the backend is edited away or removed.
     func close() {
         guard let client else { return }
         self.client = nil
         client.session.disconnect()
     }
 
-    // MARK: - Requests
-
-    /// Runs `body` against the connected session, connecting first if
-    /// needed, as the one request in flight. `path` is what an error is
-    /// reported against.
     func perform<T: Sendable>(
-        _ operation: String,
-        path: String? = nil,
-        _ body: @escaping @Sendable (SMBClient) async throws -> T,
+        _ operation: String, path: String? = nil, _ body: @escaping @Sendable (SMBClient) async throws -> T,
     ) async throws -> T {
         try Task.checkCancellation()
         await acquire()
         defer { release() }
-        // Cancelled while it waited for its turn: nothing was sent, so
-        // there is nothing to bring back and no reason to touch the session.
         try Task.checkCancellation()
         let client = try await connectedClient()
         return try await run(operation, path: path, timeout: requestTimeout, on: client) { try await body(client) }
     }
 
-    /// `perform` against the session `handle` was opened on. A handle from
-    /// a retired session fails as `disconnected` without touching the
-    /// wire.
     func perform<T: Sendable>(
-        _ operation: String,
-        on handle: Handle,
-        path: String? = nil,
-        _ body: @escaping @Sendable (SMBClient) async throws -> T,
+        _ operation: String, on handle: Handle, path: String? = nil, _ body: @escaping @Sendable (SMBClient) async throws -> T,
     ) async throws -> T {
         try Task.checkCancellation()
         await acquire()
@@ -154,12 +89,8 @@ actor SMBConnection {
         return try await run(operation, path: path, timeout: requestTimeout, on: client) { try await body(client) }
     }
 
-    // MARK: - Session
-
     private func connectedClient() async throws -> SMBClient {
-        if let client {
-            return client
-        }
+        if let client { return client }
         let configuration = configuration
         let client = try Self.client(for: configuration)
         do {
@@ -173,18 +104,11 @@ actor SMBConnection {
             }
         } catch let error as SMBError {
             client.session.disconnect()
-            // The only name in play here is the share's: a refusal of it
-            // arrives as BAD_NETWORK_NAME from Windows and as
-            // OBJECT_NAME_NOT_FOUND from some other servers.
             switch error {
-            case .shareNotFound, .notFound:
-                throw SMBError.shareNotFound(configuration.share)
-            default:
-                throw error
+            case .shareNotFound, .notFound: throw SMBError.shareNotFound(configuration.share)
+            default: throw error
             }
         }
-        // The handler is stored on the client itself, so a strong capture
-        // of `client` would keep every retired session alive for good.
         client.onDisconnected = { [weak self, weak client] error in
             guard let client else { return }
             Task { await self?.sessionDropped(client, error: error) }
@@ -194,9 +118,6 @@ actor SMBConnection {
         return client
     }
 
-    /// A client for `configuration`'s server, not yet connected. The vendor
-    /// traps on a port that does not fit a TCP port, so a port no server
-    /// can listen on is refused here, before it reaches the vendor.
     private static func client(for configuration: Configuration) throws -> SMBClient {
         guard (1 ... 65535).contains(configuration.port) else {
             throw SMBError.connectionFailed(reason: "port \(configuration.port) is out of range")
@@ -204,28 +125,10 @@ actor SMBConnection {
         return SMBClient(host: configuration.host, port: configuration.port)
     }
 
-    private enum Outcome<T: Sendable>: Sendable {
-        case value(T)
-        case failed(Error)
-        case timedOut
-    }
+    private enum Outcome<T: Sendable>: Sendable { case value(T), failed(Error), timedOut }
 
-    /// `body` against a deadline. The vendor's awaits do not observe task
-    /// cancellation, so a timeout closes the connection to bring `body`
-    /// back, and so does a cancellation of the caller once `body` has had
-    /// `cancellationGrace` to answer; nothing returns until `body` has: the
-    /// turn is not released while a request may still touch the session.
-    /// A caller cancelled before `body` starts sends nothing.
-    ///
-    /// A request that answers within the grace returns what it answered,
-    /// even to a cancelled caller: it happened on the server, and saying
-    /// otherwise would be the one thing here that is untrue. The caller's
-    /// own next cancellation check stops it.
     func run<T: Sendable>(
-        _ operation: String,
-        path: String?,
-        timeout: TimeInterval,
-        on client: SMBClient,
+        _ operation: String, path: String?, timeout: TimeInterval, on client: SMBClient,
         _ body: @escaping @Sendable () async throws -> T,
     ) async throws -> T {
         try Task.checkCancellation()
@@ -241,19 +144,10 @@ actor SMBConnection {
             do {
                 first = try await group.next()
             } catch {
-                // Only the sleeper throws, and only for cancellation. The
-                // request is on the wire and cannot be called back, but its
-                // answer is usually moments away; closing the session at
-                // once would fail every other handle on it. The grace runs
-                // in a task of its own, which the cancellation does not
-                // reach, and is cancelled by hand when the answer wins.
                 let grace = Task.detached { [cancellationGrace] in
                     try await Task.sleep(nanoseconds: UInt64(min(cancellationGrace, timeout) * 1_000_000_000))
                 }
-                group.addTask {
-                    _ = try? await grace.value
-                    return .timedOut
-                }
+                group.addTask { _ = try? await grace.value; return .timedOut }
                 first = try? await group.next()
                 grace.cancel()
                 if case .timedOut? = first {
@@ -272,9 +166,7 @@ actor SMBConnection {
                 group.cancelAll()
                 await group.drain()
                 let mapped = SMBError.map(error, path: path, operation: operation)
-                if mapped.retiresSession {
-                    retire(client, reason: mapped, announce: true)
-                }
+                if mapped.retiresSession { retire(client, reason: mapped, announce: true) }
                 throw mapped
             case .timedOut:
                 let failure = SMBError.timedOut(operation: operation)
@@ -294,9 +186,7 @@ actor SMBConnection {
         guard self.client === client else { return }
         self.client = nil
         if announce {
-            for handler in lostHandlers.values {
-                handler(reason)
-            }
+            for handler in lostHandlers.values { handler(reason) }
         }
     }
 
@@ -307,13 +197,6 @@ actor SMBConnection {
         retire(client, reason: mapped.retiresSession ? mapped : .disconnected, announce: true)
     }
 
-    // MARK: - Setup
-
-    /// The disk shares `configuration.host` offers the account, for the
-    /// setup screen. Its own short-lived session, logged off afterwards;
-    /// the share in `configuration` is not connected. Servers that refuse
-    /// enumeration to this account throw the refusal, and the screen lets
-    /// the user type a name instead.
     static func listShares(_ configuration: Configuration, timeout: TimeInterval = 20) async throws -> [String] {
         let connection = SMBConnection(configuration: configuration, connectTimeout: timeout, requestTimeout: timeout)
         let client = try Self.client(for: configuration)
@@ -332,44 +215,24 @@ actor SMBConnection {
         }
     }
 
-    // MARK: - Turn taking
-
     private func acquire() async {
-        if !busy {
-            busy = true
-            return
-        }
-        await withCheckedContinuation { continuation in
-            waiters.append(continuation)
-        }
+        if !busy { busy = true; return }
+        await withCheckedContinuation { waiters.append($0) }
     }
 
     private func release() {
-        if waiters.isEmpty {
-            busy = false
-        } else {
-            // The turn passes directly; `busy` stays true for the next.
-            waiters.removeFirst().resume()
-        }
+        if waiters.isEmpty { busy = false } else { waiters.removeFirst().resume() }
     }
 }
 
 extension SMBConnection.Configuration {
-    var isGuest: Bool {
-        username?.isEmpty != false
-    }
+    var isGuest: Bool { username?.isEmpty != false }
 }
 
 private extension ThrowingTaskGroup {
-    /// Waits for every child, ignoring what they return: what a cancelled
-    /// or superseded child is drained with.
     mutating func drain() async {
         while true {
-            do {
-                guard try await next() != nil else { return }
-            } catch {
-                continue
-            }
+            do { guard try await next() != nil else { return } } catch { continue }
         }
     }
 }

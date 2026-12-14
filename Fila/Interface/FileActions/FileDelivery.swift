@@ -6,7 +6,6 @@ import FilaProtocol
 import UIKit
 
 extension FileReference {
-    /// A clipboard or module location, a local one by its path.
     @MainActor
     init(_ location: FileLocation) {
         let local = FileSession.shared.local
@@ -14,19 +13,8 @@ extension FileReference {
     }
 }
 
-/// Copying or moving into a folder anywhere: the one path Paste, a drop and
-/// an import take, so all of them ask the same question about names in the
-/// way and report a failure the same way.
-///
-/// Local to local is the native job — copyfile, clonefile, one rename for a
-/// same-volume move. Anything that touches a share is a transfer through the
-/// operation centre.
 @MainActor
 enum FileDelivery {
-    /// Returns whether everything arrived. Items are carried in groups — the
-    /// local ones, then each share's — and the first group that fails stops
-    /// the rest. A failure is reported here; a cancellation, or a
-    /// replacement declined, is not.
     @discardableResult
     static func deliver(_ items: [FileReference], into folder: FileReference, mode: TransferMode, from presenter: UIViewController?) async -> Bool {
         var paths: [String] = []
@@ -37,9 +25,7 @@ enum FileDelivery {
             case let .remote(location): shares[location.backend, default: []].append(location)
             }
         }
-        if !paths.isEmpty, await !deliver(localPaths: paths, into: folder, mode: mode, from: presenter) {
-            return false
-        }
+        if !paths.isEmpty, await !deliver(localPaths: paths, into: folder, mode: mode, from: presenter) { return false }
         for locations in shares.values {
             guard await deliver(locations, into: folder, mode: mode, from: presenter) else { return false }
         }
@@ -51,9 +37,7 @@ enum FileDelivery {
         case let .local(directory):
             await native(JobRequest(kind: mode == .move ? .move : .copy, sources: paths, destination: directory), from: presenter)
         case let .remote(destination):
-            await transfer(mode: mode, from: presenter) { center, policy in
-                await center.transfer(localPaths: paths, into: destination, mode: mode, policy: policy)
-            }
+            await transfer(mode: mode, from: presenter) { await $0.transfer(localPaths: paths, into: destination, mode: mode, policy: $1) }
         }
     }
 
@@ -70,16 +54,9 @@ enum FileDelivery {
             }
             destination = FileLocation(backend: local.id, path: path)
         }
-        return await transfer(mode: mode, from: presenter) { center, policy in
-            await center.transfer(sources, into: destination, mode: mode, policy: policy)
-        }
+        return await transfer(mode: mode, from: presenter) { await $0.transfer(sources, into: destination, mode: mode, policy: $1) }
     }
 
-    /// Files another app hands over — a picker's selection, a drop — taken
-    /// into a workspace behind the progress card, then delivered like any
-    /// copy. One at a time, so identical names in the selection get the same
-    /// replacement question as a collision on disk. Each workspace is removed
-    /// whatever happened; the first failure stops the rest.
     static func importFiles(
         count: Int,
         into target: FileReference,
@@ -103,15 +80,10 @@ enum FileDelivery {
         }
     }
 
-    /// Silent for a cancellation.
     static func reportImport(_ error: Error) {
-        if (error as? FilaFailure)?.code == .cancelled || error is CancellationError {
-            return
-        }
+        guard (error as? FilaFailure)?.code != .cancelled, !(error is CancellationError) else { return }
         FeedbackAlert.show(String(localized: "Import Failed"), message: FailureMessage.text(for: error))
     }
-
-    // MARK: - The two carriers
 
     private static func native(_ request: JobRequest, from presenter: UIViewController?) async -> Bool {
         let center = FileSession.shared.operations
@@ -161,15 +133,9 @@ enum FileDelivery {
         return false
     }
 
-    // MARK: - Asking and telling
-
-    /// `batch`: part of the request may already have arrived, and the user
-    /// should look before trying again.
     private static func report(_ failure: Error, mode: TransferMode, batch: Bool) {
         var message = FailureMessage.text(for: failure)
-        if let path = (failure as? FilaFailure)?.path {
-            message += "\n\n" + path
-        }
+        if let path = (failure as? FilaFailure)?.path { message += "\n\n" + path }
         if batch {
             message += "\n\n" + String(localized: "Check the source and destination folders before trying again. Some items may already have been transferred.")
         }
@@ -179,8 +145,6 @@ enum FileDelivery {
         )
     }
 
-    /// No when nothing can be asked — the screen is gone or busy — and when
-    /// the card is torn down with its screen before either action ran.
     private static func confirmReplacement(_ message: String.LocalizationValue, from presenter: UIViewController?) async -> Bool {
         guard let presenter, presenter.viewIfLoaded?.window != nil else { return false }
         var ancestor: UIViewController? = presenter

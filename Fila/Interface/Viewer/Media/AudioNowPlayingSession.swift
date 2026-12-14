@@ -5,9 +5,6 @@ import ImageIO
 import MediaPlayer
 import UIKit
 
-/// One music document owns the system controls at a time. Retained hidden tabs
-/// keep their player and position, but cannot publish metadata or clear a newer
-/// document's controls. Ownership follows playback, not view appearance.
 @MainActor
 final class AudioNowPlayingSession {
     private weak static var owner: AudioNowPlayingSession?
@@ -22,9 +19,6 @@ final class AudioNowPlayingSession {
     private var observations: [NSKeyValueObservation] = []
     private var notifications: [NSObjectProtocol] = []
     private var metadataTask: Task<Void, Never>?
-    /// A resume waiting on the audio session. Playback starts only while this
-    /// is still the token it was given: a pause, a stop or a second toggle in
-    /// the meantime clears it, and the late activation then plays nothing.
     private var pendingResume: UUID?
 
     init(player: AVPlayer, asset: AVAsset, fileName: String) {
@@ -47,24 +41,14 @@ final class AudioNowPlayingSession {
             observations.append(item.observe(\.duration, options: [.new]) { [weak self] _, _ in
                 Task { @MainActor [weak self] in self?.publish() }
             })
-            for name in [AVPlayerItem.timeJumpedNotification, AVPlayerItem.didPlayToEndTimeNotification,
-                         AVPlayerItem.failedToPlayToEndTimeNotification]
-            {
-                notifications.append(NotificationCenter.default.addObserver(
-                    forName: name,
-                    object: item,
-                    queue: .main,
-                ) { [weak self] _ in
+            for name in [AVPlayerItem.timeJumpedNotification, AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
+                notifications.append(NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) { [weak self] _ in
                     Task { @MainActor [weak self] in self?.publish() }
                 })
             }
         }
         for name in [AVAudioSession.interruptionNotification, AVAudioSession.routeChangeNotification] {
-            notifications.append(NotificationCenter.default.addObserver(
-                forName: name,
-                object: AVAudioSession.sharedInstance(),
-                queue: .main,
-            ) { [weak self] notification in
+            notifications.append(NotificationCenter.default.addObserver(forName: name, object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] notification in
                 Task { @MainActor [weak self] in self?.audioSessionChanged(notification) }
             })
         }
@@ -95,13 +79,9 @@ final class AudioNowPlayingSession {
         player.pause()
     }
 
-    /// Native video playback keeps AVKit's own Now Playing integration. Yield
-    /// before it starts so a late music metadata load cannot overwrite it.
     static func videoBeganPlayback(_ controller: AVPlayerViewController) {
         owner?.pause()
-        if let ownerID {
-            release(ownerID)
-        }
+        if let ownerID { release(ownerID) }
         if videoController !== controller {
             videoController?.updatesNowPlayingInfoCenter = false
             videoController?.player?.pause()
@@ -111,9 +91,7 @@ final class AudioNowPlayingSession {
     }
 
     private func playbackChanged() {
-        if player.rate > 0 {
-            claim()
-        }
+        if player.rate > 0 { claim() }
         publish()
     }
 
@@ -123,9 +101,7 @@ final class AudioNowPlayingSession {
         Self.videoController?.updatesNowPlayingInfoCenter = false
         Self.videoController?.player?.pause()
         Self.videoController = nil
-        if let previous = Self.ownerID {
-            Self.release(previous)
-        }
+        if let previous = Self.ownerID { Self.release(previous) }
         Self.owner = self
         Self.ownerID = id
         AudioSessionActivation.activate()
@@ -148,49 +124,29 @@ final class AudioNowPlayingSession {
             Self.skipIntervals = nil
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        if deactivateAudio {
-            AudioSessionActivation.deactivate()
-        }
+        if deactivateAudio { AudioSessionActivation.deactivate() }
     }
 
     private func audioSessionChanged(_ notification: Notification) {
         guard Self.ownerID == id else { return }
-        if notification.name == AVAudioSession.interruptionNotification,
-           let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-           AVAudioSession.InterruptionType(rawValue: raw) == .began
-        {
-            // Resume stays an explicit user action: a delayed interruption-end
-            // callback must not restart a document the user paused meanwhile.
-            pause()
-        } else if notification.name == AVAudioSession.routeChangeNotification,
-                  let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                  AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
-        {
-            pause()
-        }
+        let interruption = notification.name == AVAudioSession.interruptionNotification
+            && (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began
+        let routeRemoved = notification.name == AVAudioSession.routeChangeNotification
+            && (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:)) == .oldDeviceUnavailable
+        if interruption || routeRemoved { pause() }
         publish()
     }
 
     private func apply(_ metadata: AudioMetadata) {
-        let strings: [(String, String?)] = [
+        let fields: [(String, Any?)] = [
             (MPMediaItemPropertyTitle, metadata.title), (MPMediaItemPropertyArtist, metadata.artist),
             (MPMediaItemPropertyAlbumTitle, metadata.album), (MPMediaItemPropertyAlbumArtist, metadata.albumArtist),
             (MPMediaItemPropertyComposer, metadata.composer), (MPMediaItemPropertyGenre, metadata.genre),
-        ]
-        for (key, value) in strings {
-            if let value {
-                info[key] = value
-            }
-        }
-        let numbers: [(String, Int?)] = [
-            (MPMediaItemPropertyAlbumTrackNumber, metadata.trackNumber),
-            (MPMediaItemPropertyAlbumTrackCount, metadata.trackCount),
+            (MPMediaItemPropertyAlbumTrackNumber, metadata.trackNumber), (MPMediaItemPropertyAlbumTrackCount, metadata.trackCount),
             (MPMediaItemPropertyDiscNumber, metadata.discNumber), (MPMediaItemPropertyDiscCount, metadata.discCount),
         ]
-        for (key, value) in numbers {
-            if let value {
-                info[key] = value
-            }
+        for (key, value) in fields {
+            if let value { info[key] = value }
         }
         if let data = metadata.artwork,
            let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -217,15 +173,14 @@ final class AudioNowPlayingSession {
         info[MPNowPlayingInfoPropertyPlaybackRate] = player.timeControlStatus == .playing ? player.rate : 0
         info[MPMediaItemPropertyPlaybackDuration] = duration
         let center = MPRemoteCommandCenter.shared()
-        center.changePlaybackPositionCommand.isEnabled = duration != nil
-        center.skipForwardCommand.isEnabled = duration != nil
-        center.skipBackwardCommand.isEnabled = duration != nil
+        let seekable = duration != nil
+        center.changePlaybackPositionCommand.isEnabled = seekable
+        center.skipForwardCommand.isEnabled = seekable
+        center.skipBackwardCommand.isEnabled = seekable
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    private enum Action {
-        case play, pause, toggle, stop, seek(Double), skip(Double)
-    }
+    private enum Action { case play, pause, toggle, stop, seek(Double), skip(Double) }
 
     private func installCommands() {
         let center = MPRemoteCommandCenter.shared()
@@ -233,24 +188,17 @@ final class AudioNowPlayingSession {
         add(center.pauseCommand) { _ in .pause }
         add(center.togglePlayPauseCommand) { _ in .toggle }
         add(center.stopCommand) { _ in .stop }
-        add(center.changePlaybackPositionCommand) { event in
-            guard let event = event as? MPChangePlaybackPositionCommandEvent,
-                  event.positionTime.isFinite else { return nil }
-            return .seek(event.positionTime)
+        add(center.changePlaybackPositionCommand) {
+            ($0 as? MPChangePlaybackPositionCommandEvent).flatMap { $0.positionTime.isFinite ? .seek($0.positionTime) : nil }
         }
-        Self.skipIntervals = (
-            center.skipForwardCommand.preferredIntervals,
-            center.skipBackwardCommand.preferredIntervals,
-        )
+        Self.skipIntervals = (center.skipForwardCommand.preferredIntervals, center.skipBackwardCommand.preferredIntervals)
         center.skipForwardCommand.preferredIntervals = [15]
         center.skipBackwardCommand.preferredIntervals = [15]
-        add(center.skipForwardCommand) { event in
-            guard let event = event as? MPSkipIntervalCommandEvent, event.interval.isFinite else { return nil }
-            return .skip(event.interval)
+        add(center.skipForwardCommand) {
+            ($0 as? MPSkipIntervalCommandEvent).flatMap { $0.interval.isFinite ? .skip($0.interval) : nil }
         }
-        add(center.skipBackwardCommand) { event in
-            guard let event = event as? MPSkipIntervalCommandEvent, event.interval.isFinite else { return nil }
-            return .skip(-event.interval)
+        add(center.skipBackwardCommand) {
+            ($0 as? MPSkipIntervalCommandEvent).flatMap { $0.interval.isFinite ? .skip(-$0.interval) : nil }
         }
     }
 
@@ -273,14 +221,7 @@ final class AudioNowPlayingSession {
         switch action {
         case .play: resume()
         case .pause: pause()
-        case .toggle:
-            // A resume still waiting on the session counts as playing, so the
-            // second press of a quick double toggle cancels it.
-            if player.rate == 0, pendingResume == nil {
-                resume()
-            } else {
-                pause()
-            }
+        case .toggle: if player.rate == 0, pendingResume == nil { resume() } else { pause() }
         case .stop: stop()
         case let .seek(seconds): seek(to: seconds)
         case let .skip(seconds): seek(to: player.currentTime().seconds + seconds)
@@ -290,9 +231,7 @@ final class AudioNowPlayingSession {
 
     private func resume() {
         guard pendingResume == nil else { return }
-        if let duration, player.currentTime().seconds >= duration {
-            seek(to: 0)
-        }
+        if let duration, player.currentTime().seconds >= duration { seek(to: 0) }
         let token = UUID()
         pendingResume = token
         AudioSessionActivation.activate { [weak self] in
@@ -308,5 +247,23 @@ final class AudioNowPlayingSession {
         player.seek(to: CMTime(seconds: min(max(seconds, 0), duration), preferredTimescale: 600)) { [weak self] _ in
             Task { @MainActor [weak self] in self?.publish() }
         }
+    }
+}
+
+// Serialized off the main thread to avoid media-server hangs and preserve activate/deactivate ordering.
+enum AudioSessionActivation {
+    private static let queue = DispatchQueue(label: "wiki.qaq.fila.audio-session", qos: .userInitiated)
+
+    static func activate(then ready: @escaping @MainActor () -> Void = {}) {
+        queue.async {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback)
+            try? session.setActive(true)
+            Task { @MainActor in ready() }
+        }
+    }
+
+    static func deactivate() {
+        queue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
     }
 }

@@ -3,17 +3,12 @@ import SnapKit
 import Then
 import UIKit
 
-/// Build-generated notices, including the components inside binary packages.
 private struct LicenseEntry: Decodable {
     let name: String
     let license: String
     let url: String
     let text: String
 
-    /// A notice usually names one licence; the two this app mostly ships are
-    /// spelled out, everything else stands as it is — a compound expression
-    /// ("MIT / BSD / 0BSD") has no shorter form, and a version beside it says
-    /// nothing a person reading a licence is looking for.
     var licenseName: String {
         switch license {
         case "MIT": String(localized: "MIT License")
@@ -23,18 +18,13 @@ private struct LicenseEntry: Decodable {
     }
 }
 
-/// Adapted from iGhostVT's LicensesView; UIKit owns Fila's navigation stack.
 final class LicensesViewController: UITableViewController {
     private var entries: [LicenseEntry] = []
 
-    init() {
-        super.init(style: .insetGrouped)
-    }
+    init() { super.init(style: .insetGrouped) }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -64,17 +54,13 @@ final class LicensesViewController: UITableViewController {
         }
     }
 
-    override func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int {
-        entries.count
-    }
+    override func tableView(_: UITableView, numberOfRowsInSection _: Int) -> Int { entries.count }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "license")
             ?? UITableViewCell(style: .value1, reuseIdentifier: "license")
         let entry = entries[indexPath.row]
         var content = UIListContentConfiguration.valueCell()
-        // The licence is the row's explanation, not a value beside its name:
-        // it belongs on the line below, at the size of the name it explains.
         content.prefersSideBySideTextAndSecondaryText = false
         content.text = entry.name
         content.secondaryText = entry.licenseName
@@ -86,14 +72,10 @@ final class LicensesViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        navigationController?.pushViewController(
-            LicenseTextViewController(entry: entries[indexPath.row]),
-            animated: true,
-        )
+        navigationController?.pushViewController(LicenseTextViewController(entry: entries[indexPath.row]), animated: true)
     }
 }
 
-/// Selectable, wrapping full text; links use UITextView's native interaction.
 private final class LicenseTextViewController: UIViewController {
     private let entry: LicenseEntry
 
@@ -103,9 +85,7 @@ private final class LicenseTextViewController: UIViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -135,8 +115,6 @@ private final class LicenseTextViewController: UIViewController {
             $0.attributedText = text
         }
         view.addSubview(textView)
-        textView.snp.makeConstraints { make in
-            make.edges.equalTo(view.safeAreaLayoutGuide)
-        }
+        textView.snp.makeConstraints { $0.edges.equalTo(view.safeAreaLayoutGuide) }
     }
 }

@@ -2,10 +2,6 @@
 import Foundation
 import Testing
 
-/// Parsed against the binaries the machine already has. `/bin/ls` is a fat
-/// binary on every Mac and a thin one on a device, which is exactly the pair of
-/// shapes the parser has to get right, and no fixture reproduces a real code
-/// signature.
 @Suite("Mach-O")
 struct MachOTests {
     @Test
@@ -13,18 +9,11 @@ struct MachOTests {
         try withDescriptor(reading: URL(fileURLWithPath: "/bin/ls")) { descriptor in
             let image = try MachOImage(descriptor: descriptor)
             #expect(!image.slices.isEmpty)
-
             for slice in image.slices {
-                #expect(slice.fileType == .executable)
-                #expect(slice.isSixtyFourBit)
-                #expect(!slice.isBigEndian)
-                #expect(slice.uuid != nil)
-                #expect(slice.isCodeSigned)
-                #expect(!slice.isEncrypted)
+                #expect(slice.fileType == .executable && slice.isSixtyFourBit && !slice.isBigEndian)
+                #expect(slice.uuid != nil && slice.isCodeSigned && !slice.isEncrypted && slice.installName == nil)
                 #expect(slice.linkedLibraries.contains { $0.hasSuffix("libSystem.B.dylib") })
-                #expect(slice.installName == nil)
             }
-            // Every architecture Apple ships is named, never numbered.
             #expect(image.slices.allSatisfy { !$0.architecture.hasPrefix("cputype") })
         }
     }
@@ -49,9 +38,7 @@ struct MachOTests {
     func `A binary with no entitlements is nil, not a failure — most of a jailbroken filesystem is that`() throws {
         try withDescriptor(reading: URL(fileURLWithPath: "/bin/ls")) { descriptor in
             let image = try MachOImage(descriptor: descriptor)
-            for slice in image.slices {
-                #expect(try image.entitlements(of: slice) == nil)
-            }
+            for slice in image.slices { #expect(try image.entitlements(of: slice) == nil) }
         }
     }
 

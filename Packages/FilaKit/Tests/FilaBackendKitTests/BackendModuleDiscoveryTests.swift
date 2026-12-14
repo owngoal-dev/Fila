@@ -2,31 +2,18 @@ import FilaBackendKit
 import Foundation
 import Testing
 
-// MARK: - Fixtures
-
 @MainActor
 private final class RecordingHost: BackendHost {
     let defaults = UserDefaults(suiteName: "wiki.qaq.fila.tests.discovery")!
     let inboxDirectory: String? = nil
     let credentials: any CredentialStore = MemoryCredentialStore()
     var lines: [String] = []
-    func log(_ message: String) {
-        lines.append(message)
-    }
-
-    func warn(_ message: String) {
-        lines.append(message)
-    }
-
+    func log(_ message: String) { lines.append(message) }
+    func warn(_ message: String) { lines.append(message) }
     func addBackend(_: any Backend, screen _: @escaping @MainActor (BackendLocation) -> AnyObject?) throws {}
     func removeBackend(_: BackendID) {}
-    var failures: [String] {
-        lines.filter { $0.hasPrefix("backend failed to bootstrap") }
-    }
-
-    var bootstrapped: [String] {
-        lines.filter { $0.hasPrefix("backend module bootstrapped") }
-    }
+    var failures: [String] { lines.filter { $0.hasPrefix("backend failed to bootstrap") } }
+    var bootstrapped: [String] { lines.filter { $0.hasPrefix("backend module bootstrapped") } }
 }
 
 private protocol Greeting { var text: String { get } }
@@ -34,72 +21,45 @@ private struct Hello: Greeting { let text = "hello" }
 
 @MainActor
 private final class Fixture: Backend {
-    let id: BackendID
-    let root: BackendRoot
+    let id: BackendID, root: BackendRoot
     init(_ raw: String) {
         id = BackendID(raw)
         root = BackendRoot(location: .root(of: id), kind: .filesystem, displayName: raw, artworkName: "folder")
     }
-
-    func sidebarUpdates() -> AsyncStream<BackendSidebar> {
-        AsyncStream { $0.yield(.empty); $0.finish() }
-    }
+    func sidebarUpdates() -> AsyncStream<BackendSidebar> { AsyncStream { $0.yield(.empty); $0.finish() } }
 }
 
 @objc(FilaFixtureModule)
 private final class FilaFixtureModule: NSObject, BackendModule {
     nonisolated(unsafe) static var onRegister: (@MainActor (BackendRegistration) throws -> Void)?
     override required init() {}
-    func register(with registration: BackendRegistration) throws {
-        try Self.onRegister?(registration)
-    }
+    func register(with registration: BackendRegistration) throws { try Self.onRegister?(registration) }
 }
 
 @objc(FilaPlainModule)
-private final class FilaPlainModule: NSObject {
-    override required init() {}
-}
+private final class FilaPlainModule: NSObject { override required init() {} }
 
 private let hostVersion = BackendHostVersion(shortVersion: "1.2.3", buildVersion: "45")
 
-private func manifest(
-    schema: Int = FilaBackendKit.manifestSchemaVersion,
-    contract: Int = FilaBackendKit.contractVersion,
-    name: String = "Fixture",
-) -> [String: Any] {
-    [
-        BackendModuleManifest.schemaKey: schema,
-        BackendModuleManifest.contractKey: contract,
-        BackendModuleManifest.displayNameKey: name,
-    ]
+private func manifest(schema: Int = FilaBackendKit.manifestSchemaVersion, contract: Int = FilaBackendKit.contractVersion, name: String = "Fixture") -> [String: Any] {
+    [BackendModuleManifest.schemaKey: schema, BackendModuleManifest.contractKey: contract, BackendModuleManifest.displayNameKey: name]
 }
 
 private func candidate(
-    _ identifier: String = "wiki.qaq.fila.fixture",
-    framework: String = "FilaFixture",
-    version: BackendHostVersion = hostVersion,
-    manifest plist: [String: Any]? = manifest(),
+    _ identifier: String = "wiki.qaq.fila.fixture", framework: String = "FilaFixture",
+    version: BackendHostVersion = hostVersion, manifest plist: [String: Any]? = manifest(),
     owns: @escaping (AnyClass) -> Bool = { _ in true },
 ) -> BackendModuleCandidate {
     BackendModuleCandidate(
-        bundleIdentifier: identifier,
-        frameworkName: framework,
-        shortVersion: version.shortVersion,
-        buildVersion: version.buildVersion,
-        manifest: plist,
-        entryClass: { NSClassFromString($0) },
-        owns: owns,
+        bundleIdentifier: identifier, frameworkName: framework, shortVersion: version.shortVersion, buildVersion: version.buildVersion,
+        manifest: plist, entryClass: { NSClassFromString($0) }, owns: owns,
     )
 }
-
-// MARK: - Tests
 
 @Suite("Backend module discovery", .serialized)
 @MainActor
 struct BackendModuleDiscoveryTests {
-    init() {
-        FilaFixtureModule.onRegister = nil
-    }
+    init() { FilaFixtureModule.onRegister = nil }
 
     @Test
     func `A module whose manifest, version and entry class check out is registered`() {
@@ -112,22 +72,16 @@ struct BackendModuleDiscoveryTests {
         }
         let host = RecordingHost()
         let registry = BackendModuleDiscovery.bootstrap([candidate()], hostVersion: hostVersion, host: host)
-        #expect(registry.modules.map(\.bundleIdentifier) == ["wiki.qaq.fila.fixture"])
-        #expect(registry.modules.first?.entryClassName == "FilaFixtureModule")
-        #expect(registry.backends.map(\.id) == [BackendID("local")])
-        #expect(registry.provider(Greeting.self)?.text == "hello")
-        #expect(host.failures.isEmpty)
-        #expect(host.bootstrapped.count == 1)
+        #expect(registry.modules.map(\.bundleIdentifier) == ["wiki.qaq.fila.fixture"] && registry.modules.first?.entryClassName == "FilaFixtureModule")
+        #expect(registry.backends.map(\.id) == [BackendID("local")] && registry.provider(Greeting.self)?.text == "hello")
+        #expect(host.failures.isEmpty && host.bootstrapped.count == 1)
     }
 
     @Test
     func `A framework without a manifest is not a module and is ignored without a log line`() {
         let host = RecordingHost()
-        let registry = BackendModuleDiscovery.bootstrap(
-            [candidate(manifest: nil)], hostVersion: hostVersion, host: host,
-        )
-        #expect(registry.modules.isEmpty)
-        #expect(host.lines.isEmpty)
+        let registry = BackendModuleDiscovery.bootstrap([candidate(manifest: nil)], hostVersion: hostVersion, host: host)
+        #expect(registry.modules.isEmpty && host.lines.isEmpty)
     }
 
     @Test
@@ -138,9 +92,7 @@ struct BackendModuleDiscoveryTests {
         for plist in [[String: Any](), [BackendModuleManifest.schemaKey: "1"], manifest(name: "")] {
             _ = BackendModuleDiscovery.bootstrap([candidate(manifest: plist)], hostVersion: hostVersion, host: host)
         }
-        #expect(host.failures.count == 3)
-        #expect(host.failures.allSatisfy { $0.contains("manifest:") })
-        #expect(!touched)
+        #expect(host.failures.count == 3 && host.failures.allSatisfy { $0.contains("manifest:") } && !touched)
     }
 
     @Test
@@ -154,13 +106,9 @@ struct BackendModuleDiscoveryTests {
 
     @Test
     func `A module built from another version than the host is refused`() {
-        let host = RecordingHost()
-        let stale = BackendHostVersion(shortVersion: "1.2.3", buildVersion: "44")
-        let registry = BackendModuleDiscovery.bootstrap(
-            [candidate(version: stale)], hostVersion: hostVersion, host: host,
-        )
-        #expect(registry.modules.isEmpty)
-        #expect(host.failures.first?.contains("module version 1.2.3 (44) differs from host 1.2.3 (45)") == true)
+        let host = RecordingHost(), stale = BackendHostVersion(shortVersion: "1.2.3", buildVersion: "44")
+        let registry = BackendModuleDiscovery.bootstrap([candidate(version: stale)], hostVersion: hostVersion, host: host)
+        #expect(registry.modules.isEmpty && host.failures.first?.contains("module version 1.2.3 (44) differs from host 1.2.3 (45)") == true)
     }
 
     @Test
@@ -184,9 +132,7 @@ struct BackendModuleDiscoveryTests {
         }
         let host = RecordingHost()
         let registry = BackendModuleDiscovery.bootstrap([candidate()], hostVersion: hostVersion, host: host)
-        #expect(registry.modules.isEmpty)
-        #expect(registry.backends.isEmpty)
-        #expect(registry.provider(Greeting.self) == nil)
+        #expect(registry.modules.isEmpty && registry.backends.isEmpty && registry.provider(Greeting.self) == nil)
         #expect(host.failures.first?.contains("registration failed") == true)
     }
 
@@ -197,28 +143,17 @@ struct BackendModuleDiscoveryTests {
             registration.backends { _ in [Fixture(registration.module.bundleIdentifier)] }
         }
         let host = RecordingHost()
-        let registry = BackendModuleDiscovery.bootstrap(
-            [candidate("wiki.qaq.fila.b"), candidate("wiki.qaq.fila.a")],
-            hostVersion: hostVersion,
-            host: host,
-        )
-        #expect(registry.modules.map(\.bundleIdentifier) == ["wiki.qaq.fila.a"])
-        #expect(registry.backends.map(\.id.rawValue) == ["wiki.qaq.fila.a"])
-        #expect(host.failures.first?.contains("wiki.qaq.fila.b: provider Greeting") == true)
-        #expect(host.failures.first?.contains("already from wiki.qaq.fila.a") == true)
+        let registry = BackendModuleDiscovery.bootstrap([candidate("wiki.qaq.fila.b"), candidate("wiki.qaq.fila.a")], hostVersion: hostVersion, host: host)
+        #expect(registry.modules.map(\.bundleIdentifier) == ["wiki.qaq.fila.a"] && registry.backends.map(\.id.rawValue) == ["wiki.qaq.fila.a"])
+        #expect(host.failures.first?.contains("wiki.qaq.fila.b: provider Greeting") == true && host.failures.first?.contains("already from wiki.qaq.fila.a") == true)
     }
 
     @Test
     func `The same module identity twice is refused the second time`() {
-        FilaFixtureModule.onRegister = { registration in
-            registration.backends { _ in [Fixture("x")] }
-        }
+        FilaFixtureModule.onRegister = { $0.backends { _ in [Fixture("x")] } }
         let host = RecordingHost()
-        let registry = BackendModuleDiscovery.bootstrap(
-            [candidate(), candidate()], hostVersion: hostVersion, host: host,
-        )
-        #expect(registry.modules.count == 1)
-        #expect(registry.backends.count == 1)
+        let registry = BackendModuleDiscovery.bootstrap([candidate(), candidate()], hostVersion: hostVersion, host: host)
+        #expect(registry.modules.count == 1 && registry.backends.count == 1)
         #expect(host.failures.first?.contains("module wiki.qaq.fila.fixture already registered") == true)
     }
 
@@ -227,27 +162,16 @@ struct BackendModuleDiscoveryTests {
         var order: [String] = []
         FilaFixtureModule.onRegister = { registration in
             let name = registration.module.bundleIdentifier
-            if name.hasSuffix("provider") {
-                try registration.provide(Greeting.self, Hello())
-            }
+            if name.hasSuffix("provider") { try registration.provide(Greeting.self, Hello()) }
             registration.backends { resolver in
                 order.append(name)
-                guard resolver.provider(Greeting.self) != nil else { return [] }
-                return [Fixture("shared")]
+                return resolver.provider(Greeting.self) != nil ? [Fixture("shared")] : []
             }
         }
         let host = RecordingHost()
-        let registry = BackendModuleDiscovery.bootstrap(
-            [candidate("wiki.qaq.fila.a.consumer"), candidate("wiki.qaq.fila.z.provider")],
-            hostVersion: hostVersion,
-            host: host,
-        )
-        // The consumer registered first yet still saw the provider from the
-        // module registered after it.
-        #expect(order == ["wiki.qaq.fila.a.consumer", "wiki.qaq.fila.z.provider"])
-        #expect(registry.backends.count == 1)
-        #expect(host.failures.count == 1)
-        #expect(host.failures[0].contains("backend shared duplicates"))
+        let registry = BackendModuleDiscovery.bootstrap([candidate("wiki.qaq.fila.a.consumer"), candidate("wiki.qaq.fila.z.provider")], hostVersion: hostVersion, host: host)
+        #expect(order == ["wiki.qaq.fila.a.consumer", "wiki.qaq.fila.z.provider"] && registry.backends.count == 1)
+        #expect(host.failures.count == 1 && host.failures[0].contains("backend shared duplicates"))
     }
 
     @Test
@@ -259,18 +183,11 @@ struct BackendModuleDiscoveryTests {
     func `A module routes screens for its backend; a second route for the same backend is refused whole`() {
         final class Screen {}
         FilaFixtureModule.onRegister = { registration in
-            try registration.route(BackendID(registration.module.bundleIdentifier)) { location in
-                location.isRoot ? Screen() : nil
-            }
-            // Every module also claims "shared": the second one is refused.
+            try registration.route(BackendID(registration.module.bundleIdentifier)) { $0.isRoot ? Screen() : nil }
             try registration.route(BackendID("shared")) { _ in Screen() }
         }
         let host = RecordingHost()
-        let registry = BackendModuleDiscovery.bootstrap(
-            [candidate("wiki.qaq.fila.a"), candidate("wiki.qaq.fila.b")],
-            hostVersion: hostVersion,
-            host: host,
-        )
+        let registry = BackendModuleDiscovery.bootstrap([candidate("wiki.qaq.fila.a"), candidate("wiki.qaq.fila.b")], hostVersion: hostVersion, host: host)
         #expect(registry.modules.map(\.bundleIdentifier) == ["wiki.qaq.fila.a"])
         #expect(registry.screen(for: .root(of: BackendID("wiki.qaq.fila.a"))) is Screen)
         #expect(registry.screen(for: BackendLocation(backend: BackendID("wiki.qaq.fila.a"), item: "x")) == nil)
@@ -285,11 +202,7 @@ struct BackendModuleDiscoveryTests {
             let name = registration.module.bundleIdentifier
             registration.backends { resolver in
                 if name.hasSuffix("consumer") {
-                    // The provider module registered later, so its factory
-                    // has not run; asking runs it now.
-                    let provided = resolver.backend(BackendID("provided"))
-                    seen.append(provided == nil ? "missing" : "found")
-                    // Asking for what this very factory is producing is nil.
+                    seen.append(resolver.backend(BackendID("provided")) == nil ? "missing" : "found")
                     #expect(resolver.backend(BackendID("consumed")) == nil)
                     return [Fixture("consumed")]
                 }
@@ -297,13 +210,7 @@ struct BackendModuleDiscoveryTests {
             }
         }
         let host = RecordingHost()
-        let registry = BackendModuleDiscovery.bootstrap(
-            [candidate("wiki.qaq.fila.a.consumer"), candidate("wiki.qaq.fila.z.provider")],
-            hostVersion: hostVersion,
-            host: host,
-        )
-        #expect(seen == ["found"])
-        #expect(registry.backends.map(\.id.rawValue) == ["provided", "consumed"])
-        #expect(host.failures.isEmpty)
+        let registry = BackendModuleDiscovery.bootstrap([candidate("wiki.qaq.fila.a.consumer"), candidate("wiki.qaq.fila.z.provider")], hostVersion: hostVersion, host: host)
+        #expect(seen == ["found"] && registry.backends.map(\.id.rawValue) == ["provided", "consumed"] && host.failures.isEmpty)
     }
 }

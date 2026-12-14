@@ -2,10 +2,7 @@ import FilaBackendUI
 import Then
 import UIKit
 
-/// A read-only list of label/value pairs. Used by every viewer that has facts to
-/// state and no interaction to offer.
 final class KeyValueListViewController: TabContentTableViewController {
-    /// Input order identifies even repeated values in an immutable fact list.
     private struct Entry: Hashable {
         let index: Int
         let label: String
@@ -22,9 +19,7 @@ final class KeyValueListViewController: TabContentTableViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -35,19 +30,10 @@ final class KeyValueListViewController: TabContentTableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // Only a sheet gets a Close button, and the helper is what knows the
-        // difference. The same controller is pushed from the Mach-O inspector,
-        // where one would sit next to a back button and do something different
-        // from what it looks like.
         installModalDoneButton()
-
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "Row")
         source = UITableViewDiffableDataSource(tableView: tableView) { table, indexPath, entry in
-            let cell = table.dequeueReusableCell(withIdentifier: "Row", for: indexPath)
-            // An empty label means the value is the whole row — a dylib path,
-            // say — and a value cell with a blank left column reads as a
-            // rendering bug.
-            cell.do {
+            table.dequeueReusableCell(withIdentifier: "Row", for: indexPath).then {
                 if entry.label.isEmpty {
                     $0.contentConfiguration = UIListContentConfiguration.cell().with {
                         $0.text = entry.value
@@ -62,37 +48,21 @@ final class KeyValueListViewController: TabContentTableViewController {
                         $0.textProperties.font = .preferredFont(forTextStyle: .body)
                         $0.textProperties.numberOfLines = 0
                         $0.secondaryTextProperties.font = UIFontMetrics(forTextStyle: .subheadline)
-                            .scaledFont(for: .monospacedSystemFont(
-                                ofSize: FilaUI.Font.monospacedBodySize,
-                                weight: .regular,
-                            ))
+                            .scaledFont(for: .monospacedSystemFont(ofSize: FilaUI.Font.monospacedBodySize, weight: .regular))
                         $0.secondaryTextProperties.numberOfLines = 0
                         $0.secondaryTextProperties.lineBreakMode = .byCharWrapping
                     }
                 }
                 $0.selectionStyle = .none
             }
-            return cell
         }
-
         var snapshot = NSDiffableDataSourceSnapshot<Int, Entry>()
         snapshot.appendSections([0])
         snapshot.appendItems(entries)
         source.applySnapshotUsingReloadData(snapshot)
     }
 
-    func tableView(
-        _: UITableView,
-        contextMenuConfigurationForRowAt indexPath: IndexPath,
-        point _: CGPoint,
-    ) -> UIContextMenuConfiguration? {
-        guard let entry = source.itemIdentifier(for: indexPath) else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            UIMenu(children: [
-                UIAction(title: String(localized: "Copy"), image: UIImage(systemName: "doc.on.doc")) { _ in
-                    UIPasteboard.general.string = entry.value
-                },
-            ])
-        }
+    func tableView(_: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point _: CGPoint) -> UIContextMenuConfiguration? {
+        source.itemIdentifier(for: indexPath).map { copyContextMenu($0.value) }
     }
 }

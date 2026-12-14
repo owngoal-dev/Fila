@@ -16,16 +16,12 @@ public struct MusicLibraryTrack: Identifiable, Hashable, Sendable {
     }
 }
 
-/// The file name a song is exported under: its title, made safe as a path
-/// component, with the source file's own extension.
 public enum MusicExportNaming {
     public static func name(title: String, sourcePath: String, untitled: String) -> String {
         let cleaned = title.components(separatedBy: CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:")))
             .filter { !$0.isEmpty }.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         var stem = cleaned.isEmpty || cleaned == "." || cleaned == ".." ? untitled : cleaned
-        while stem.utf8.count > 180 {
-            stem.removeLast()
-        }
+        while stem.utf8.count > 180 { stem.removeLast() }
         let suffix = (sourcePath as NSString).pathExtension
         return suffix.isEmpty ? stem : stem + "." + suffix
     }

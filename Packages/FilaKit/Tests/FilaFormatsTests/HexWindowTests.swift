@@ -6,10 +6,8 @@ import Testing
 struct HexWindowTests {
     @Test
     func `Offset input accepts decimal and hex, and rejects negative or overflowing positions`() {
-        #expect(HexWindow.parseOffset("0") == 0)
-        #expect(HexWindow.parseOffset(" 32\n") == 32)
-        #expect(HexWindow.parseOffset("0X7f") == 127)
-        #expect(HexWindow.parseOffset(String(Int64.max)) == Int64.max)
+        #expect(HexWindow.parseOffset("0") == 0 && HexWindow.parseOffset(" 32\n") == 32)
+        #expect(HexWindow.parseOffset("0X7f") == 127 && HexWindow.parseOffset(String(Int64.max)) == Int64.max)
         for text in ["-1", "-16", "0x-10", "", "0x", "1.5", "9223372036854775808", "0x8000000000000000"] {
             #expect(HexWindow.parseOffset(text) == nil)
         }
@@ -18,16 +16,11 @@ struct HexWindowTests {
     @Test
     func `A window reads the bytes actually at the offset, including the short last row`() throws {
         try withScratch { scratch in
-            let url = scratch.appendingPathComponent("blob.bin")
-            let payload = samplePayload(byteCount: 5000)
+            let url = scratch.appendingPathComponent("blob.bin"), payload = samplePayload(byteCount: 5000)
             try payload.write(to: url)
-
             try withDescriptor(reading: url) { descriptor in
                 let window = try HexWindow(descriptor: descriptor)
-                #expect(window.byteCount == 5000)
-                #expect(window.rowCount() == 313)
-
-                // Near the end, where an off-by-one in the clamp shows up.
+                #expect(window.byteCount == 5000 && window.rowCount() == 313)
                 #expect(try window.read(at: 4980, count: 16) == payload[4980 ..< 4996])
                 #expect(try window.read(at: 4990, count: 16) == payload[4990 ..< 5000])
                 #expect(try window.read(at: 4096, count: 16) == payload[4096 ..< 4112])
@@ -41,7 +34,6 @@ struct HexWindowTests {
         try withScratch { scratch in
             let url = scratch.appendingPathComponent("small.bin")
             try Data([1, 2, 3]).write(to: url)
-
             try withDescriptor(reading: url) { descriptor in
                 let window = try HexWindow(descriptor: descriptor)
                 #expect(window.rowCount() == 1)

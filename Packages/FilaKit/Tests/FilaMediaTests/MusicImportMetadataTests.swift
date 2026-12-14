@@ -6,34 +6,22 @@ import Testing
 @Suite("Music import metadata")
 struct MusicImportMetadataTests {
     private func item(_ identifier: AVMetadataIdentifier, _ value: any NSCopying & NSObjectProtocol) -> AVMetadataItem {
-        let item = AVMutableMetadataItem()
-        item.identifier = identifier
-        item.value = value
-        return item
+        let item = AVMutableMetadataItem(); item.identifier = identifier; item.value = value; return item
     }
 
     @Test
     func `Album, artist, lyrics and embedded artwork survive extraction`() async throws {
         let cover = Data([1, 2, 3])
         let metadata = try await MusicImportMetadata.read(items: [
-            item(.iTunesMetadataSongName, "歌曲" as NSString),
-            item(.iTunesMetadataAlbum, "专辑" as NSString),
-            item(.iTunesMetadataArtist, "歌手" as NSString),
-            item(.iTunesMetadataAlbumArtist, "Various Artists" as NSString),
+            item(.iTunesMetadataSongName, "歌曲" as NSString), item(.iTunesMetadataAlbum, "专辑" as NSString),
+            item(.iTunesMetadataArtist, "歌手" as NSString), item(.iTunesMetadataAlbumArtist, "Various Artists" as NSString),
             item(.iTunesMetadataLyrics, "[00:01.00]first\n[00:02.00]second" as NSString),
-            item(.iTunesMetadataComposer, "Composer" as NSString),
-            item(.iTunesMetadataUserGenre, "Soundtrack" as NSString),
-            item(.iTunesMetadataCoverArt, cover as NSData),
-            item(.iTunesMetadataCoverArt, Data([4]) as NSData),
+            item(.iTunesMetadataComposer, "Composer" as NSString), item(.iTunesMetadataUserGenre, "Soundtrack" as NSString),
+            item(.iTunesMetadataCoverArt, cover as NSData), item(.iTunesMetadataCoverArt, Data([4]) as NSData),
         ])
-        #expect(metadata.strings["Title"] == "歌曲")
-        #expect(metadata.strings["Album"] == "专辑")
-        #expect(metadata.strings["Artist"] == "歌手")
-        #expect(metadata.strings["AlbumArtist"] == "Various Artists")
-        #expect(metadata.strings["Lyrics"] == "[00:01.00]first\n[00:02.00]second")
-        #expect(metadata.strings["Composer"] == "Composer")
-        #expect(metadata.strings["Genre"] == "Soundtrack")
-        #expect(metadata.artwork == cover)
+        #expect(metadata.strings["Title"] == "歌曲" && metadata.strings["Album"] == "专辑" && metadata.strings["Artist"] == "歌手")
+        #expect(metadata.strings["AlbumArtist"] == "Various Artists" && metadata.strings["Lyrics"] == "[00:01.00]first\n[00:02.00]second")
+        #expect(metadata.strings["Composer"] == "Composer" && metadata.strings["Genre"] == "Soundtrack" && metadata.artwork == cover)
     }
 
     @Test
@@ -43,13 +31,9 @@ struct MusicImportMetadataTests {
             item(.iTunesMetadataDiscNumber, Data([0, 0, 0, 1, 0, 2]) as NSData),
             item(.iTunesMetadataReleaseDate, "2023-06-20" as NSString),
         ])
-        #expect(metadata.numbers["TrackNumber"] == 4)
-        #expect(metadata.numbers["TrackCount"] == 7)
-        #expect(metadata.numbers["DiscNumber"] == 1)
-        #expect(metadata.numbers["DiscCount"] == 2)
-        #expect(metadata.numbers["Year"] == 2023)
-        #expect(metadata.numbers["ReleaseDateTime"] == 708_955_200)
-        #expect(metadata.strings["ReleaseDate"] == "2023-06-20")
+        #expect(metadata.numbers["TrackNumber"] == 4 && metadata.numbers["TrackCount"] == 7)
+        #expect(metadata.numbers["DiscNumber"] == 1 && metadata.numbers["DiscCount"] == 2)
+        #expect(metadata.numbers["Year"] == 2023 && metadata.numbers["ReleaseDateTime"] == 708_955_200 && metadata.strings["ReleaseDate"] == "2023-06-20")
     }
 
     @Test
@@ -59,11 +43,8 @@ struct MusicImportMetadataTests {
             item(.id3MetadataPartOfASet, "-1/invalid" as NSString),
             item(.id3MetadataBand, "Album Artist" as NSString),
         ])
-        #expect(metadata.numbers["TrackNumber"] == 4)
-        #expect(metadata.numbers["TrackCount"] == 7)
-        #expect(metadata.numbers["DiscNumber"] == nil)
-        #expect(metadata.numbers["DiscCount"] == nil)
-        #expect(metadata.strings["AlbumArtist"] == "Album Artist")
-        #expect(MusicImportMetadata.numberPair(text: nil, data: Data([0])).number == nil)
+        #expect(metadata.numbers["TrackNumber"] == 4 && metadata.numbers["TrackCount"] == 7)
+        #expect(metadata.numbers["DiscNumber"] == nil && metadata.numbers["DiscCount"] == nil)
+        #expect(metadata.strings["AlbumArtist"] == "Album Artist" && MusicImportMetadata.numberPair(text: nil, data: Data([0])).number == nil)
     }
 }

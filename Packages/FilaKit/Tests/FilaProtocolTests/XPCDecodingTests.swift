@@ -4,14 +4,6 @@
     import Testing
     import XPC
 
-    // What the daemon does with a message it did not expect. Only an accepted
-    // peer can send one, so none of this is an escalation — but libxpc answers
-    // a dictionary accessor on anything else by killing the process, and a
-    // killed `filad` takes every running job of every peer with it. The two
-    // nested-entry cases crashed the test process before their decoders
-    // checked the type; the times passed decoding and trapped later, where
-    // they were converted to a kernel time.
-
     @Suite("Decoding what a peer should not have sent")
     struct XPCDecodingTests {
         @Test
@@ -21,7 +13,6 @@
             let members = xpc_array_create(nil, 0)
             xpc_array_set_string(members, FilaXPC.arrayAppend, "not a member")
             xpc_dictionary_set_value(request, FilaWireKey.archiveMembers, members)
-
             #expect(ArchiveOptions(decoding: request) == nil)
         }
 
@@ -31,20 +22,14 @@
             let matches = xpc_array_create(nil, 0)
             xpc_array_set_string(matches, FilaXPC.arrayAppend, "not a match")
             xpc_dictionary_set_value(message, FilaWireKey.matches, matches)
-
             let decoded = try #require(SearchBatch.decode(message))
-            #expect(decoded.jobIdentifier == 7)
-            #expect(decoded.batch.matches.isEmpty)
+            #expect(decoded.jobIdentifier == 7 && decoded.batch.matches.isEmpty)
         }
 
         @Test(arguments: [Double.nan, .infinity, -.infinity, 1e19, -1e19])
         func `A time the kernel cannot hold refuses the change`(time: Double) {
-            // `time_t(time)` traps on every one of these, inside the root
-            // daemon, in the middle of `utimes`.
-            let modified = AttributeChange(modified: time).encoded()
-            #expect(AttributeChange(decoding: modified) == nil)
-            let accessed = AttributeChange(accessed: time).encoded()
-            #expect(AttributeChange(decoding: accessed) == nil)
+            #expect(AttributeChange(decoding: AttributeChange(modified: time).encoded()) == nil)
+            #expect(AttributeChange(decoding: AttributeChange(accessed: time).encoded()) == nil)
         }
 
         @Test
@@ -54,24 +39,18 @@
             #expect(AttributeChange(decoding: change) == nil)
         }
 
-        /// The hard-link marker is an explicit zero. A kind this build does
-        /// not know, one of the wrong type or none at all must not read as
-        /// "link this path" and make a second name for whatever it names.
         @Test
         func `A node kind that is missing, mistyped or unknown refuses the creation`() {
-            let unknown = xpc_dictionary_create(nil, nil, 0)
-            xpc_dictionary_set_uint64(unknown, FilaWireKey.nodeKind, 99)
-            xpc_dictionary_set_string(unknown, FilaWireKey.linkTarget, "/etc/passwd")
-            #expect(NodeTemplate(decoding: unknown) == nil)
-
-            let mistyped = xpc_dictionary_create(nil, nil, 0)
-            xpc_dictionary_set_string(mistyped, FilaWireKey.nodeKind, "file")
-            xpc_dictionary_set_string(mistyped, FilaWireKey.linkTarget, "/etc/passwd")
-            #expect(NodeTemplate(decoding: mistyped) == nil)
-
-            let missing = xpc_dictionary_create(nil, nil, 0)
-            xpc_dictionary_set_string(missing, FilaWireKey.linkTarget, "/etc/passwd")
-            #expect(NodeTemplate(decoding: missing) == nil)
+            for setup: (xpc_object_t) -> Void in [
+                { xpc_dictionary_set_uint64($0, FilaWireKey.nodeKind, 99) },
+                { xpc_dictionary_set_string($0, FilaWireKey.nodeKind, "file") },
+                { _ in },
+            ] {
+                let request = xpc_dictionary_create(nil, nil, 0)
+                setup(request)
+                xpc_dictionary_set_string(request, FilaWireKey.linkTarget, "/etc/passwd")
+                #expect(NodeTemplate(decoding: request) == nil)
+            }
         }
 
         @Test(arguments: [NodeTemplate.directory, .emptyFile, .symbolicLink(target: "t"), .hardLink(existing: "/a")])
@@ -83,10 +62,8 @@
 
         @Test
         func `Ordinary times still arrive`() throws {
-            let change = AttributeChange(modified: 1_756_000_000.5, accessed: -1.25)
-            let decoded = try #require(AttributeChange(decoding: change.encoded()))
-            #expect(decoded.modified == 1_756_000_000.5)
-            #expect(decoded.accessed == -1.25)
+            let decoded = try #require(AttributeChange(decoding: AttributeChange(modified: 1_756_000_000.5, accessed: -1.25).encoded()))
+            #expect(decoded.modified == 1_756_000_000.5 && decoded.accessed == -1.25)
         }
     }
 #endif

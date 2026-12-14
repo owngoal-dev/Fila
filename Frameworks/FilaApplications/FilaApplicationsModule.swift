@@ -2,12 +2,6 @@ import FilaCore
 import Foundation
 import UIKit
 
-/// The applications module: the installed-app catalogue, its screens, and
-/// the artwork and folder decorations the rest of the app borrows.
-///
-/// It needs the local backend — the container scan and the metadata reads
-/// go through it — so the factory resolves after every module registered
-/// and produces nothing when no local backend exists.
 @objc(FilaApplicationsModule)
 public final class FilaApplicationsModule: NSObject, BackendModule {
     private var backend: ApplicationBackend?
@@ -19,9 +13,6 @@ public final class FilaApplicationsModule: NSObject, BackendModule {
     public func register(with registration: BackendRegistration) throws {
         let host = registration.host
         try registration.provide((any ApplicationArtwork).self, ApplicationArtworkCache.shared as any ApplicationArtwork)
-        // The capability is resolved through the backend once it exists;
-        // registering a proxy keeps the provider set complete before the
-        // factory runs.
         let proxy = ApplicationCapabilityProxy()
         try registration.provide((any ApplicationCapability).self, proxy as any ApplicationCapability)
         try registration.route(.applications) { [weak self] location in
@@ -41,16 +32,11 @@ public final class FilaApplicationsModule: NSObject, BackendModule {
     }
 }
 
-/// Stands in for the backend in the provider set, which is filled before
-/// any backend is made. Every call forwards; before the factory ran the
-/// feature reads as off.
 @MainActor
 final class ApplicationCapabilityProxy: ApplicationCapability {
     var backend: ApplicationBackend?
 
-    var isEnabled: Bool {
-        backend?.isEnabled ?? false
-    }
+    var isEnabled: Bool { backend?.isEnabled ?? false }
 
     func locate(bundleIdentifier: String) async -> ApplicationLocation? {
         await backend?.locate(bundleIdentifier: bundleIdentifier)

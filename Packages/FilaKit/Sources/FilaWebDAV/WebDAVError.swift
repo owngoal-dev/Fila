@@ -1,88 +1,40 @@
 import Foundation
 
-/// Why a WebDAV request did not do what it was sent for, sorted by what the
-/// user can do about it: fix the address or the account, wait for the
-/// server, or read what the server said. An HTTP status this module has no
-/// better name for stays a number inside `server`.
 public enum WebDAVError: Error, Sendable, Equatable {
-    /// The connection could not be made or was lost. `reason` is the
-    /// transport's own wording.
     case connectionFailed(reason: String)
-    /// The server's certificate is not one this device trusts: a
-    /// self-signed NAS, an expired certificate, the wrong host name.
     case untrustedCertificate
-    /// A plain `http` address outside the local network, which the system
-    /// refuses to reach without encryption.
     case insecureAddress
-    /// The server did not answer in time.
     case timedOut
-    /// The server refused the account or the password, or wants one and
-    /// none was given.
     case authenticationFailed
-    /// The account may not do that to `path`.
     case accessDenied(path: String)
-    /// Nothing is at `path`.
     case notFound(path: String)
-    /// Another item already has the name at `path`.
     case alreadyExists(path: String)
-    /// A removal that expected a file found a folder at `path`, or the
-    /// reverse, and touched nothing.
     case wrongKind(path: String)
-    /// The item at `path` is not the one that was looked at moments before:
-    /// the server refused a request conditioned on it.
     case changedOnServer(path: String)
-    /// The server has no room for the upload.
     case insufficientStorage
-    /// The address answered, but not as a WebDAV server: a web page where a
-    /// folder listing was expected, or a refusal of PROPFIND itself. Usually
-    /// the address is missing its WebDAV path, such as Alist's `/dav`.
     case notWebDAV
-    /// The server answered with something that cannot be read: a listing
-    /// that is not XML, a reply larger than any listing should be.
     case invalidResponse
-    /// The server answered with an HTTP status this module has no better
-    /// name for.
     case server(status: Int, path: String?)
-    /// The connection to the server was closed by this process: the profile
-    /// was edited or removed while a request was waiting.
     case disconnected
-    /// The server was removed from Fila while a screen still showed it.
     case removed
-    /// The staging descriptor refused a write; `code` is its errno.
     case descriptorWrite(code: Int32)
-    /// The source descriptor of an upload refused a read, or ended before
-    /// its size; `code` is its errno.
     case descriptorRead(code: Int32)
 
-    /// The `WebDAVError` for a transport failure of a request to `path`.
     static func map(_ error: Error) -> WebDAVError {
-        if let known = error as? WebDAVError {
-            return known
-        }
-        guard let url = error as? URLError else {
-            return .connectionFailed(reason: String(describing: error))
-        }
+        if let known = error as? WebDAVError { return known }
+        guard let url = error as? URLError else { return .connectionFailed(reason: String(describing: error)) }
         switch url.code {
-        case .timedOut:
-            return .timedOut
+        case .timedOut: return .timedOut
         case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot,
              .serverCertificateNotYetValid, .secureConnectionFailed, .clientCertificateRejected:
             return .untrustedCertificate
-        case .appTransportSecurityRequiresSecureConnection:
-            return .insecureAddress
-        case .userAuthenticationRequired, .userCancelledAuthentication:
-            return .authenticationFailed
-        case .cancelled:
-            return .disconnected
-        default:
-            return .connectionFailed(reason: url.localizedDescription)
+        case .appTransportSecurityRequiresSecureConnection: return .insecureAddress
+        case .userAuthenticationRequired, .userCancelledAuthentication: return .authenticationFailed
+        case .cancelled: return .disconnected
+        default: return .connectionFailed(reason: url.localizedDescription)
         }
     }
 
-    /// Whether a request that failed with the transport error `error` may
-    /// still have reached the server and been acted on. A connection that
-    /// was never made carried nothing; one that failed after it was up —
-    /// lost, timed out, cancelled mid-flight — leaves the outcome open.
     static func mayHaveBeenSent(_ error: Error) -> Bool {
         guard let url = error as? URLError else { return !(error is WebDAVError) }
         switch url.code {

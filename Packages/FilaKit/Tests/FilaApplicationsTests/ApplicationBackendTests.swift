@@ -8,8 +8,10 @@ import Testing
 @Suite("Applications backend")
 @MainActor
 struct ApplicationBackendTests {
-    private func local() -> LocalFileBackend {
-        LocalFileBackend(access: LocalFileService(), storage: MemoryStorage())
+    private func local() -> LocalFileBackend { LocalFileBackend(access: LocalFileService(), storage: MemoryStorage()) }
+
+    private func plist(identifier: String) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: ["MCMMetadataIdentifier": identifier], format: .xml, options: 0)
     }
 
     @Test
@@ -31,8 +33,7 @@ struct ApplicationBackendTests {
     func `The feature is off until the handshake and off in a container`() {
         let files = local()
         let backend = ApplicationBackend(local: files, storage: MemoryStorage())
-        #expect(!backend.isEnabled)
-        #expect(backend.sidebar().places.isEmpty)
+        #expect(!backend.isEnabled && backend.sidebar().places.isEmpty)
         files.handshakeLanded(LocalHello(protocolVersion: 1, backend: .local(reach: .container)))
         #expect(!backend.isEnabled)
         files.handshakeLanded(LocalHello(protocolVersion: 1, backend: .local(reach: .user)))
@@ -55,8 +56,7 @@ struct ApplicationBackendTests {
     @Test
     func `Folder decorations name containers by their owner and the lookup walks every installed app`() async throws {
         let app = InstalledApp(
-            name: "Fila",
-            bundleIdentifier: "wiki.qaq.fila",
+            name: "Fila", bundleIdentifier: "wiki.qaq.fila",
             bundlePath: "/private/var/containers/Bundle/Application/AAAA/Fila.app",
             dataPath: "/var/mobile/Containers/Data/Application/DDDD",
             groupPaths: ["group.wiki.qaq.fila": "/var/mobile/Containers/Shared/AppGroup/GGGG"],
@@ -68,78 +68,54 @@ struct ApplicationBackendTests {
         #expect(lookup("/var/mobile/Containers/Shared/AppGroup/GGGG")?.detail == "Fila")
         #expect(lookup("/etc") == nil)
 
-        // An unknown data container is named from its own metadata plist.
-        let plist = try PropertyListSerialization.data(
-            fromPropertyList: ["MCMMetadataIdentifier": "com.example.other"], format: .xml, options: 0,
-        )
+        let data = try plist(identifier: "com.example.other")
         let named = await ApplicationFolderDecorations.load(
             in: "/var/mobile/Containers/Data/Application",
-            entries: [("DDDD", true), ("EEEE", true), ("file", false)],
-            apps: [app],
+            entries: [("DDDD", true), ("EEEE", true), ("file", false)], apps: [app],
         ) { path in
             guard path.hasPrefix("/var/mobile/Containers/Data/Application/EEEE/") else {
                 throw FilaFailure(code: .notFound, systemError: ENOENT, path: path)
             }
-            return plist
+            return data
         }
         #expect(named["DDDD"]?.name == "Fila")
         #expect(named["EEEE"]?.name == "other")
         #expect(named["EEEE"]?.detail == "com.example.other")
         #expect(named["file"] == nil)
-        // Not a container root and no .app inside: nothing to decorate.
+
         let plain = await ApplicationFolderDecorations.load(in: "/etc", entries: [("x", true)], apps: [app]) { path in
             throw FilaFailure(code: .notFound, systemError: ENOENT, path: path)
         }
         #expect(plain.isEmpty)
     }
 
-    /// What the link throws when the daemon goes away mid-request.
     private struct LinkDropped: Error {}
 
-    /// Counts the metadata reads a listing makes.
     private final class ReadCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var reads = 0
-
-        func read() {
-            lock.lock(); defer { lock.unlock() }
-            reads += 1
-        }
-
-        var count: Int {
-            lock.lock(); defer { lock.unlock() }
-            return reads
-        }
+        func read() { lock.lock(); defer { lock.unlock() }; reads += 1 }
+        var count: Int { lock.lock(); defer { lock.unlock() }; return reads }
     }
 
     @Test
     func `A container whose metadata could not be read is asked again`() async throws {
-        // The cache is process-wide: a name no other test lists.
-        let container = UUID().uuidString
-        let plist = try PropertyListSerialization.data(
-            fromPropertyList: ["MCMMetadataIdentifier": "com.example.later"], format: .xml, options: 0,
-        )
-        // The daemon restarting: the open fails.
-        let failed = await ApplicationFolderDecorations.load(
-            in: ApplicationFolderDecorations.dataRoot, entries: [(container, true)], apps: [],
-        ) { _ in throw LinkDropped() }
+        let container = UUID().uuidString // process-wide cache: unique name per test
+        let data = try plist(identifier: "com.example.later")
+        let failed = await ApplicationFolderDecorations.load(in: ApplicationFolderDecorations.dataRoot, entries: [(container, true)], apps: []) { _ in
+            throw LinkDropped()
+        }
         #expect(failed[container] == nil)
-        // Back again: the same container is named on the next listing.
-        let named = await ApplicationFolderDecorations.load(
-            in: ApplicationFolderDecorations.dataRoot, entries: [(container, true)], apps: [],
-        ) { _ in plist }
+        let named = await ApplicationFolderDecorations.load(in: ApplicationFolderDecorations.dataRoot, entries: [(container, true)], apps: []) { _ in data }
         #expect(named[container]?.applicationIdentifier == "com.example.later")
     }
 
     @Test(arguments: [ENOENT, ENOTDIR, EACCES, EPERM])
     func `A container whose metadata cannot exist or be opened is read once`(code: Int32) async {
-        // The cache is process-wide: a name no other test lists.
         let container = UUID().uuidString
         let reads = ReadCounter()
         for _ in 0 ..< 3 {
-            let decorations = await ApplicationFolderDecorations.load(
-                in: ApplicationFolderDecorations.groupRoot, entries: [(container, true)], apps: [],
-            ) { path in
+            let decorations = await ApplicationFolderDecorations.load(in: ApplicationFolderDecorations.groupRoot, entries: [(container, true)], apps: []) { path in
                 reads.read()
                 throw FilaFailure(code: .notFound, systemError: code, path: path)
             }
@@ -152,23 +128,14 @@ struct ApplicationBackendTests {
     func `The catalogue is read once and dropped on a change hint or a new handshake`() async {
         let files = local()
         let backend = ApplicationBackend(local: files, storage: MemoryStorage())
-        // Off: nothing is read and nothing is kept.
         #expect(await backend.applications().isEmpty)
         #expect(backend.catalog == nil)
-        // The handshake's republish arrives through a stream and drops the
-        // cache as it lands; the root row is published only once it has,
-        // so wait for that before counting reads.
         let sidebar = backend.sidebarUpdates()
         files.handshakeLanded(LocalHello(protocolVersion: 1, backend: .local(reach: .user)))
-        // Bounded: a lost publish fails the test rather than hanging the suite.
-        // The bound is a hang guard, not a latency budget: on a loaded CI
-        // runner the main actor was starved past five seconds while the
-        // publish was still on its way.
+        // Generous hang guard: loaded CI runners can starve the main actor past 5s.
         let landed = await withTaskGroup(of: Bool.self) { group in
             group.addTask {
-                for await snapshot in sidebar where !snapshot.places.isEmpty {
-                    return true
-                }
+                for await snapshot in sidebar where !snapshot.places.isEmpty { return true }
                 return false
             }
             group.addTask {
@@ -181,16 +148,11 @@ struct ApplicationBackendTests {
         }
         #expect(landed)
         _ = await backend.applications()
-        // `Task` is a handle: equal only when it is the same task.
         let first = backend.catalog
         #expect(first != nil)
         _ = await backend.applications()
         #expect(backend.catalog == first)
-        // A visit publishes too — every folder the user uses does — and
-        // must not cost the breadcrumb a second enumeration.
-        if let path = try? ServicePath("/tmp") {
-            try? files.recordVisit(path)
-        }
+        if let path = try? ServicePath("/tmp") { try? files.recordVisit(path) }
         try? await Task.sleep(nanoseconds: 100_000_000)
         #expect(backend.catalog == first)
         _ = await backend.applications(refresh: true)

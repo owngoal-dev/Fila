@@ -8,15 +8,12 @@ import './styles.css';
 
 document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
 
-// The favicon is the app icon, following the tab's colour scheme.
 for (const [href, media, rel] of [
   [markLight, '(prefers-color-scheme: light)', 'icon'],
   [markDark, '(prefers-color-scheme: dark)', 'icon'],
   [touchIcon, '', 'apple-touch-icon'],
 ]) {
-  const link = document.createElement('link');
-  link.rel = rel;
-  link.href = href;
+  const link = Object.assign(document.createElement('link'), { rel, href });
   if (media) link.media = media;
   document.head.append(link);
 }

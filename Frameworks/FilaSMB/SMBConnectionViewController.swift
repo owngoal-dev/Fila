@@ -2,21 +2,9 @@ import AlertController
 import FilaCore
 import UIKit
 
-/// Add or edit one SMB share.
-///
-/// Every value is typed straight into its row — the server's address, the
-/// share (typed, or chosen from what the server lists), the account — the
-/// way Settings takes a Wi-Fi password. Save connects first — a wrong
-/// password or a missing share is an ordinary card with the server's
-/// reason, and the share can still be saved unreached — then registers
-/// the backend and opens it. Editing the address or the share of a saved
-/// profile makes a new backend: bookmarks are paths on a filesystem, and
-/// this is another one.
 final class SMBConnectionViewController: UITableViewController {
     private enum Section: Int, CaseIterable {
-        case server
-        case account
-        case name
+        case server, account, name
 
         var title: String {
             let bundle = SMBBackend.bundle
@@ -29,9 +17,7 @@ final class SMBConnectionViewController: UITableViewController {
     }
 
     private enum Row: Hashable {
-        case host, port, share, chooseShare
-        case guest, domain, username, password
-        case name
+        case host, port, share, chooseShare, guest, domain, username, password, name
     }
 
     private let module: FilaSMBModule
@@ -40,16 +26,13 @@ final class SMBConnectionViewController: UITableViewController {
     /// `.none` keeps the stored password; `.some` replaces it on save.
     private var password: String??
     private var isStoredPasswordPresent = false
+    private var accountBeforeGuest: (username: String, domain: String?)?
     private var work: Task<Void, Never>?
-    private var bundle: Bundle {
-        SMBBackend.bundle
-    }
+    private var bundle: Bundle { SMBBackend.bundle }
 
     init(module: FilaSMBModule, existing: SMBBackend?) {
         self.module = module
         self.existing = existing
-        // A new share starts in account mode: most servers refuse a guest,
-        // and a form that sent one by default read as "the server is broken".
         profile = existing?.profile ?? SMBProfile(name: "", host: "", share: "", username: "")
         super.init(style: .insetGrouped)
         title = existing == nil
@@ -62,22 +45,16 @@ final class SMBConnectionViewController: UITableViewController {
         navigationItem.leftBarButtonItem?.accessibilityLabel = String(localized: "Cancel", bundle: bundle)
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             primaryAction: UIAction(title: String(localized: "Save", bundle: bundle)) { [weak self] _ in self?.save() },
-        ).then {
-            $0.style = .done
-        }
-        if let existing, let store = module.profileStore {
+        ).then { $0.style = .done }
+        if let existing, let store = module.store {
             isStoredPasswordPresent = (try? store.password(for: existing.profile)) != nil
         }
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("not supported")
-    }
+    required init?(coder _: NSCoder) { fatalError("not supported") }
 
-    deinit {
-        work?.cancel()
-    }
+    deinit { work?.cancel() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -91,8 +68,6 @@ final class SMBConnectionViewController: UITableViewController {
         navigationItem.rightBarButtonItem?.isEnabled = profile.validationFailure == nil
     }
 
-    /// Choose Share asks the server, so it needs an address and a port a
-    /// connection can be made to; the share and the account may be blank.
     private var canChooseShare: Bool {
         switch profile.validationFailure {
         case .hostMissing, .hostInvalid, .portInvalid: false
@@ -119,27 +94,16 @@ final class SMBConnectionViewController: UITableViewController {
         return nil
     }
 
-    /// Redraws one row without touching the field the user is typing in:
-    /// the rows that change while another is edited are never the edited one.
-    private func reload(_ row: Row) {
-        guard let indexPath = indexPath(of: row) else { return }
-        tableView.reloadRows(at: [indexPath], with: .none)
-    }
-
     private func fieldCell(for row: Row) -> FormFieldCell? {
         indexPath(of: row).flatMap { tableView.cellForRow(at: $0) as? FormFieldCell }
     }
 
-    /// The Name row's placeholder is the share and server while no name is
-    /// typed; it changes in place as they are typed, without a reload per key.
     private func reloadNamePlaceholder() {
         guard profile.name.isEmpty else { return }
         fieldCell(for: .name)?.setPlaceholder(field(for: .name).placeholder)
     }
 
-    override func numberOfSections(in _: UITableView) -> Int {
-        Section.allCases.count
-    }
+    override func numberOfSections(in _: UITableView) -> Int { Section.allCases.count }
 
     override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         rows(in: Section(rawValue: section)!).count
@@ -193,9 +157,7 @@ final class SMBConnectionViewController: UITableViewController {
             return cell
         case .host, .port, .share, .domain, .username, .password, .name:
             let cell = tableView.dequeueReusableCell(withIdentifier: "field", for: indexPath) as! FormFieldCell
-            cell.configure(field(for: row)) { [weak self] text in
-                self?.apply(text, to: row)
-            }
+            cell.configure(field(for: row)) { [weak self] in self?.apply($0, to: row) }
             return cell
         }
     }
@@ -203,21 +165,14 @@ final class SMBConnectionViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let row = rows(in: Section(rawValue: indexPath.section)!)[indexPath.row]
-        switch row {
-        case .chooseShare:
+        if row == .chooseShare {
             guard canChooseShare else { return }
             view.endEditing(true)
             chooseShare()
-        case .guest, .host, .port, .share, .domain, .username, .password, .name:
-            // Tapping the row's title focuses its field.
+        } else {
             (tableView.cellForRow(at: indexPath) as? FormFieldCell)?.beginEditing()
         }
     }
-
-    /// The account put aside while Guest is on, so a switch flipped twice
-    /// gives it back. The password is not touched by the switch at all:
-    /// `passwordToStore` drops it only when the share is saved as guest.
-    private var accountBeforeGuest: (username: String, domain: String?)?
 
     private func setGuest(_ guest: Bool) {
         view.endEditing(true)
@@ -238,61 +193,26 @@ final class SMBConnectionViewController: UITableViewController {
     private func field(for row: Row) -> FormFieldCell.Configuration {
         switch row {
         case .host:
-            return .init(
-                title: String(localized: "Address", bundle: bundle),
-                placeholder: String(localized: "Host name or IP address", bundle: bundle),
-                text: profile.host,
-                keyboard: .URL,
-            )
+            return .init(title: String(localized: "Address", bundle: bundle), placeholder: String(localized: "Host name or IP address", bundle: bundle), text: profile.host, keyboard: .URL)
         case .port:
-            return .init(
-                title: String(localized: "Port", bundle: bundle),
-                placeholder: String(SMBProfile.defaultPort),
-                text: String(profile.port),
-                keyboard: .numberPad,
-            )
+            return .init(title: String(localized: "Port", bundle: bundle), placeholder: String(SMBProfile.defaultPort), text: String(profile.port), keyboard: .numberPad)
         case .share:
-            return .init(
-                title: String(localized: "Share", bundle: bundle),
-                placeholder: String(localized: "Shared folder", bundle: bundle),
-                text: profile.share,
-            )
+            return .init(title: String(localized: "Share", bundle: bundle), placeholder: String(localized: "Shared folder", bundle: bundle), text: profile.share)
         case .domain:
-            return .init(
-                title: String(localized: "Domain", bundle: bundle),
-                placeholder: String(localized: "Optional", bundle: bundle),
-                text: profile.domain ?? "",
-            )
+            return .init(title: String(localized: "Domain", bundle: bundle), placeholder: String(localized: "Optional", bundle: bundle), text: profile.domain ?? "")
         case .username:
-            return .init(
-                title: String(localized: "User Name", bundle: bundle),
-                placeholder: String(localized: "Required", bundle: bundle),
-                text: profile.username ?? "",
-            )
+            return .init(title: String(localized: "User Name", bundle: bundle), placeholder: String(localized: "Required", bundle: bundle), text: profile.username ?? "")
         case .password:
-            let stored: Bool = switch password {
-            case .none: isStoredPasswordPresent
-            case .some: false
-            }
-            let typed: String = switch password {
-            case let .some(.some(value)): value
-            default: ""
-            }
+            let stored = password == nil && isStoredPasswordPresent
             return .init(
                 title: String(localized: "Password", bundle: bundle),
-                // A stored password is never shown, not even as dots in the
-                // field: the dots are a placeholder, and typing replaces it.
                 placeholder: stored ? "••••••••" : String(localized: "Optional", bundle: bundle),
-                text: typed,
+                text: (password ?? nil) ?? "",
                 isSecure: true,
             )
         case .name:
             let hasIdentity = !profile.host.isEmpty && !profile.share.isEmpty
-            return .init(
-                title: String(localized: "Name", bundle: bundle),
-                placeholder: hasIdentity ? profile.displayName : String(localized: "Optional", bundle: bundle),
-                text: profile.name,
-            )
+            return .init(title: String(localized: "Name", bundle: bundle), placeholder: hasIdentity ? profile.displayName : String(localized: "Optional", bundle: bundle), text: profile.name)
         case .chooseShare, .guest:
             preconditionFailure("not a field")
         }
@@ -302,8 +222,8 @@ final class SMBConnectionViewController: UITableViewController {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         let couldChooseShare = canChooseShare
         defer {
-            if canChooseShare != couldChooseShare {
-                reload(.chooseShare)
+            if canChooseShare != couldChooseShare, let indexPath = indexPath(of: .chooseShare) {
+                tableView.reloadRows(at: [indexPath], with: .none)
             }
         }
         switch row {
@@ -311,7 +231,6 @@ final class SMBConnectionViewController: UITableViewController {
             profile.host = trimmed
             reloadNamePlaceholder()
         case .port:
-            // Empty is the default; anything else must parse, or Save waits.
             profile.port = trimmed.isEmpty ? SMBProfile.defaultPort : (Int(trimmed) ?? 0)
         case .share:
             profile.share = trimmed
@@ -322,10 +241,6 @@ final class SMBConnectionViewController: UITableViewController {
             profile.username = trimmed
         case .password:
             password = .some(text.isEmpty ? nil : text)
-            // A field emptied after typing means "no password": the dots
-            // that stood for the stored one must go, or the field says a
-            // password is kept when Save is about to remove it. The cell is
-            // being edited, so its placeholder is changed in place.
             fieldCell(for: .password)?.setPlaceholder(field(for: .password).placeholder)
         case .name:
             profile.name = trimmed
@@ -335,7 +250,6 @@ final class SMBConnectionViewController: UITableViewController {
         refreshSaveButton()
     }
 
-    /// Asks the server for its disk shares with the account as entered.
     private func chooseShare() {
         let profile = profile
         let candidatePassword = passwordForConnecting()
@@ -348,17 +262,12 @@ final class SMBConnectionViewController: UITableViewController {
                     message: String(localized: "Looking up shares on \(profile.host).", bundle: bundle),
                     cancellable: true,
                     from: self,
-                ) { _ in
-                    try await SMBShares.list(profile: profile, password: candidatePassword)
-                }
+                ) { _ in try await SMBShares.list(profile: profile, password: candidatePassword) }
                 guard !Task.isCancelled else { return }
                 present(shareChoice(shares), animated: true)
             } catch {
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
-                shell.alert(
-                    title: String(localized: "Unable to List Shares", bundle: bundle),
-                    message: shell.failureText(for: error),
-                )
+                shell.alert(title: String(localized: "Unable to List Shares", bundle: bundle), message: shell.failureText(for: error))
             }
         }
     }
@@ -368,29 +277,16 @@ final class SMBConnectionViewController: UITableViewController {
             title: .init(String(localized: "Choose Share", bundle: bundle)),
             message: .init(
                 shares.isEmpty
-                    ? String(
-                        localized: "This account has no listed shares. Type the share name instead.",
-                        bundle: bundle,
-                    )
+                    ? String(localized: "This account has no listed shares. Type the share name instead.", bundle: bundle)
                     : String(localized: "Shared folders available to this account.", bundle: bundle),
             ),
         ) { [weak self] context in
             let choices = Array(shares.prefix(24))
             let cancel = {
-                context.addAction(title: .init(String(localized: "Cancel", bundle: SMBBackend.bundle))) {
-                    context.dispose()
-                }
+                context.addAction(title: .init(String(localized: "Cancel", bundle: SMBBackend.bundle))) { context.dispose() }
             }
-            // Two actions sit side by side, Cancel leading; more stack, the
-            // choices first and Cancel last. Either way Cancel stays plain.
-            if choices.count < 2 {
-                cancel()
-            }
+            if choices.count < 2 { cancel() }
             for share in choices {
-                // The card looks a plain string up as a key; a share the
-                // server happened to call "Cancel" would be rendered as the
-                // app's word for it. Cosmetic, and the package offers no
-                // way around it.
                 context.addAction(title: .init(share), attribute: .accent) {
                     context.dispose {
                         self?.profile.share = share
@@ -399,22 +295,14 @@ final class SMBConnectionViewController: UITableViewController {
                     }
                 }
             }
-            if choices.count >= 2 {
-                cancel()
-            }
+            if choices.count >= 2 { cancel() }
         }
     }
 
-    /// The password a connection made from this form uses: the edited
-    /// one, else what is stored for the profile being edited.
     private func passwordForConnecting() -> String? {
-        if profile.isGuest {
-            return nil
-        }
-        switch password {
-        case let .some(value): return value
-        case .none: return existing.flatMap { try? module.profileStore?.password(for: $0.profile) } ?? nil
-        }
+        guard !profile.isGuest else { return nil }
+        if let edited = password { return edited }
+        return existing.flatMap { try? module.store?.password(for: $0.profile) } ?? nil
     }
 
     // MARK: - Saving
@@ -422,11 +310,8 @@ final class SMBConnectionViewController: UITableViewController {
     private func save() {
         view.endEditing(true)
         guard profile.validationFailure == nil else { return }
-        // A share pointed elsewhere is a new entry with its own identity.
         var saving = profile
-        if let existing, !existing.profile.namesSameShare(as: saving) {
-            saving.id = UUID()
-        }
+        if let existing, !existing.profile.namesSameShare(as: saving) { saving.id = UUID() }
         let candidatePassword = passwordForConnecting()
         work?.cancel()
         work = Task { @MainActor [weak self] in
@@ -438,9 +323,7 @@ final class SMBConnectionViewController: UITableViewController {
                     message: String(localized: "Connecting to \(saving.share) on \(saving.host).", bundle: bundle),
                     cancellable: true,
                     from: self,
-                ) { _ in
-                    _ = try await probe.details(.root)
-                }
+                ) { _ in _ = try await probe.details(.root) }
                 await probe.disconnect()
                 guard !Task.isCancelled else { return }
                 await commit(saving)
@@ -457,34 +340,20 @@ final class SMBConnectionViewController: UITableViewController {
         let bundle = bundle
         let alert = AlertViewController(
             title: .init(String(localized: "Unable to Connect", bundle: bundle)),
-            message: .init(
-                String(
-                    localized: "\(reason)\n\nSave the share anyway? It can be opened later when the server is reachable.",
-                    bundle: bundle,
-                ),
-            ),
+            message: .init(String(localized: "\(reason)\n\nSave the share anyway? It can be opened later when the server is reachable.", bundle: bundle)),
         ) { [weak self] context in
-            context.addAction(title: .init(String(localized: "Cancel", bundle: bundle))) {
-                context.dispose()
-            }
+            context.addAction(title: .init(String(localized: "Cancel", bundle: bundle))) { context.dispose() }
             context.addAction(title: .init(String(localized: "Save Anyway", bundle: bundle)), attribute: .accent) {
-                context.dispose {
-                    Task { @MainActor in await self?.commit(saving) }
-                }
+                context.dispose { Task { @MainActor in await self?.commit(saving) } }
             }
         }
         present(alert, animated: true)
     }
 
-    /// The password to store with `saving`: an edit keeps the stored one
-    /// unless the field was touched; a new identity copies what the old
-    /// profile had, so a share moved to another server keeps its account.
     private func passwordToStore(for saving: SMBProfile) -> String?? {
-        if saving.isGuest {
-            return .some(nil)
-        }
+        if saving.isGuest { return .some(nil) }
         if let existing, existing.profile.id != saving.id, password == nil {
-            return .some(try? module.profileStore?.password(for: existing.profile) ?? nil)
+            return .some(try? module.store?.password(for: existing.profile) ?? nil)
         }
         return password
     }

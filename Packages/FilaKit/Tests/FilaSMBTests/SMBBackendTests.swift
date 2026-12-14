@@ -8,20 +8,12 @@ struct SMBProfileTests {
     @Test
     func `Identity follows the profile ID, not the host`() {
         let a = SMBProfile(name: "NAS", host: "nas.local", share: "media")
-        var b = a
-        b.name = "Renamed"
-        b.username = "someone"
-        #expect(a.backendID == b.backendID)
-        #expect(a.credentialKey == b.credentialKey)
-        #expect(a.namesSameShare(as: b))
+        var b = a; b.name = "Renamed"; b.username = "someone"
+        #expect(a.backendID == b.backendID && a.credentialKey == b.credentialKey && a.namesSameShare(as: b))
         var c = a
-        c.share = "Media"
-        #expect(a.namesSameShare(as: c), "share names are case-insensitive on the wire")
-        c.share = "other"
-        #expect(!a.namesSameShare(as: c))
-        c.share = a.share
-        c.port = 4455
-        #expect(!a.namesSameShare(as: c))
+        c.share = "Media"; #expect(a.namesSameShare(as: c))
+        c.share = "other"; #expect(!a.namesSameShare(as: c))
+        c.share = a.share; c.port = 4455; #expect(!a.namesSameShare(as: c))
     }
 
     @Test
@@ -32,8 +24,7 @@ struct SMBProfileTests {
         #expect(SMBProfile(name: "", host: "h", share: " ").validationFailure == .shareMissing)
         #expect(SMBProfile(name: "", host: "h", share: "a\\b").validationFailure == .shareInvalid)
         #expect(SMBProfile(name: "", host: "h", share: "x", username: " ").validationFailure == .usernameMissing)
-        #expect(SMBProfile(name: "", host: "h", share: "x").validationFailure == nil)
-        #expect(SMBProfile(name: "", host: "h", share: "x").isGuest)
+        #expect(SMBProfile(name: "", host: "h", share: "x").validationFailure == nil && SMBProfile(name: "", host: "h", share: "x").isGuest)
         #expect(!SMBProfile(name: "", host: "h", share: "x", username: "").isGuest)
     }
 
@@ -52,8 +43,7 @@ struct SMBProfileTests {
         let data = try JSONEncoder().encode(list)
         #expect(!String(decoding: data, as: UTF8.self).lowercased().contains("password"))
         let back = try JSONDecoder().decode(SMBProfileList.self, from: data)
-        #expect(back == list)
-        #expect(back.profiles[1].isGuest)
+        #expect(back == list && back.profiles[1].isGuest)
     }
 }
 
@@ -76,7 +66,6 @@ struct SMBWirePathTests {
     @Test
     func `A zero FILETIME is no date`() {
         #expect(SMBFileService.date(fileTime: 0) == nil)
-        // 2024-01-01T00:00:00Z as a FILETIME.
         let raw: UInt64 = (1_704_067_200 + 11_644_473_600) * 10_000_000
         #expect(SMBFileService.date(fileTime: raw)?.timeIntervalSince1970 == 1_704_067_200)
         #expect(SMBFileService.date(Date(timeIntervalSince1970: -11_644_473_600)) == nil)
@@ -86,26 +75,17 @@ struct SMBWirePathTests {
 @Suite("SMB backend")
 @MainActor
 struct SMBBackendTests {
-    private func makeBackend(
-        _ storage: MemoryStorage<FileBackendPreferences>? = nil,
-    ) -> (SMBBackend, MemoryStorage<FileBackendPreferences>, MemoryCredentialStore) {
-        let storage = storage ?? MemoryStorage()
-        let credentials = MemoryCredentialStore()
+    private func makeBackend(_ storage: MemoryStorage<FileBackendPreferences>? = nil) -> (SMBBackend, MemoryStorage<FileBackendPreferences>, MemoryCredentialStore) {
+        let storage = storage ?? MemoryStorage(), credentials = MemoryCredentialStore()
         let profile = SMBProfile(name: "NAS", host: "127.0.0.1", port: 1, share: "share", username: "u")
-        let backend = SMBBackend(profile: profile, storage: storage, credentials: credentials)
-        return (backend, storage, credentials)
+        return (SMBBackend(profile: profile, storage: storage, credentials: credentials), storage, credentials)
     }
 
     @Test
     func `A fresh backend offers its root and nothing else`() {
-        let (backend, _, _) = makeBackend()
-        let sidebar = backend.sidebar()
-        #expect(sidebar.places.map(\.kind) == [.root])
-        #expect(sidebar.places[0].location == .root(of: backend.id))
-        #expect(sidebar.favorites.isEmpty)
-        #expect(sidebar.recents.isEmpty)
-        #expect(backend.root.displayName == "NAS")
-        #expect(backend.root.kind == .filesystem)
+        let (backend, _, _) = makeBackend(), sidebar = backend.sidebar()
+        #expect(sidebar.places.map(\.kind) == [.root] && sidebar.places[0].location == .root(of: backend.id))
+        #expect(sidebar.favorites.isEmpty && sidebar.recents.isEmpty && backend.root.displayName == "NAS" && backend.root.kind == .filesystem)
     }
 
     @Test
@@ -116,17 +96,13 @@ struct SMBBackendTests {
         let photos = try ServicePath("Photos/2024")
         try backend.setFavorite(photos, included: true)
         let afterFavorite = await iterator.next()
-        #expect(afterFavorite?.favorites.map(\.path) == [photos])
-        #expect(afterFavorite?.favorites[0].kind == .favorite)
-        #expect(storage.stored?.favorites == [photos])
+        #expect(afterFavorite?.favorites.map(\.path) == [photos] && afterFavorite?.favorites[0].kind == .favorite && storage.stored?.favorites == [photos])
         try backend.recordVisit(photos)
         let afterVisit = await iterator.next()
-        #expect(afterVisit?.recents.map(\.path) == [photos])
-        #expect(afterVisit?.recents[0].visited != nil)
+        #expect(afterVisit?.recents.map(\.path) == [photos] && afterVisit?.recents[0].visited != nil)
         try backend.setFavorite(photos, included: false)
         let afterRemoval = await iterator.next()
-        #expect(afterRemoval?.favorites.isEmpty == true)
-        #expect(storage.stored?.favorites == [], "removing the last favourite stores empty, not absent")
+        #expect(afterRemoval?.favorites.isEmpty == true && storage.stored?.favorites == [])
     }
 
     @Test
@@ -157,13 +133,12 @@ struct SMBBackendTests {
         let (backend, _, credentials) = makeBackend()
         try credentials.setSecret("hunter2", for: backend.profile.credentialKey)
         let service = try await backend.fileService() as? SMBFileService
-        #expect(service?.connection.configuration.password == "hunter2")
-        #expect(service?.connection.configuration.username == "u")
+        #expect(service?.connection.configuration.password == "hunter2" && service?.connection.configuration.username == "u")
         let again = try await backend.fileService() as? SMBFileService
         #expect(service === again)
         await backend.disconnect()
-        let fresh = try await backend.fileService() as? SMBFileService
-        #expect(fresh !== service)
+        let replacement = try await backend.fileService() as? SMBFileService
+        #expect(replacement !== service)
     }
 
     @Test
@@ -171,19 +146,13 @@ struct SMBBackendTests {
         let credentials = MemoryCredentialStore()
         let profile = SMBProfile(name: "Guest", host: "127.0.0.1", port: 1, share: "public")
         try credentials.setSecret("stale", for: profile.credentialKey)
-        let backend = SMBBackend(profile: profile, storage: MemoryStorage(), credentials: credentials)
-        let service = try await backend.fileService() as? SMBFileService
-        #expect(service?.connection.configuration.password == nil)
-        #expect(service?.connection.configuration.isGuest == true)
+        let service = try await SMBBackend(profile: profile, storage: MemoryStorage(), credentials: credentials).fileService() as? SMBFileService
+        #expect(service?.connection.configuration.password == nil && service?.connection.configuration.isGuest == true)
     }
 
     @Test
     func `A connection to a closed port fails as unreachable, not by hanging`() async throws {
-        let (backend, _, _) = makeBackend()
-        let service = try await backend.fileService()
-        // A refusal arrives at once and the connect timer bounds the rest, so
-        // either ends it. No wall-clock bound: on CI that measured the runner,
-        // which stalls every test in the process at once, for over 20 s.
+        let (backend, _, _) = makeBackend(), service = try await backend.fileService()
         do {
             _ = try await service.details(.root)
             Issue.record("a closed port answered")

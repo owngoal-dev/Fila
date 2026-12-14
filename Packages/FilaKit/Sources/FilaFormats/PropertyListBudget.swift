@@ -1,7 +1,5 @@
 import Foundation
 
-/// Bound the input and the tree copied into an editor. Foundation still owns
-/// the initial parse; this avoids amplifying it again into unbounded Swift trees.
 public enum PropertyListBudget {
     public static func parse(_ data: Data, format: inout PropertyListSerialization.PropertyListFormat) throws -> Any {
         guard data.count <= PreviewLimits.textByteCount else {
@@ -29,15 +27,10 @@ public enum PropertyListBudget {
     public static func validate(_ object: Any) throws {
         var remainingNodes = 100_000
         var remainingBytes = PreviewLimits.textByteCount
-        let tooManyValues = FormatFailure.unsupported(
-            String(localized: "a property list this large or this deeply nested", bundle: .module),
-        )
+        let tooManyValues = FormatFailure.unsupported(String(localized: "a property list this large or this deeply nested", bundle: .module))
         func consume(_ count: Int) throws {
             guard count <= remainingBytes else {
-                throw FormatFailure.tooLarge(
-                    byteCount: PreviewLimits.textByteCount + 1,
-                    limit: PreviewLimits.textByteCount,
-                )
+                throw FormatFailure.tooLarge(byteCount: PreviewLimits.textByteCount + 1, limit: PreviewLimits.textByteCount)
             }
             remainingBytes -= Int64(count)
         }
@@ -49,9 +42,7 @@ public enum PropertyListBudget {
             case let data as Data: try consume(data.count)
             case let values as [Any]:
                 guard values.count <= remainingNodes else { throw tooManyValues }
-                for child in values {
-                    try visit(child, depth: depth + 1)
-                }
+                for child in values { try visit(child, depth: depth + 1) }
             case let values as [String: Any]:
                 guard values.count <= remainingNodes else { throw tooManyValues }
                 for (key, child) in values {

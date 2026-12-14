@@ -2,9 +2,6 @@
     import Foundation
     import XPC
 
-    // `MountPoint` and `VolumeInfo` describe the same mounted volume from two
-    // distances, and they share `VolumeKey`, so their coding stays in one file.
-
     private enum VolumeKey {
         static let mountPoint = "m"
         static let device = "d"
@@ -40,8 +37,6 @@
         }
     }
 
-    // MARK: - VolumeInfo
-
     public extension VolumeInfo {
         func encoded() -> xpc_object_t {
             let dictionary = xpc_dictionary_create(nil, nil, 0)
@@ -57,8 +52,8 @@
         }
 
         init?(decoding dictionary: xpc_object_t) {
-            guard xpc_get_type(dictionary) == FilaXPC.typeDictionary else { return nil }
-            guard let mountPoint = xpc_dictionary_get_string(dictionary, VolumeKey.mountPoint),
+            guard xpc_get_type(dictionary) == FilaXPC.typeDictionary,
+                  let mountPoint = xpc_dictionary_get_string(dictionary, VolumeKey.mountPoint),
                   let device = xpc_dictionary_get_string(dictionary, VolumeKey.device),
                   let type = xpc_dictionary_get_string(dictionary, VolumeKey.type) else { return nil }
             self.init(

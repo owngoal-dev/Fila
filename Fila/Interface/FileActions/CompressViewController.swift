@@ -6,9 +6,6 @@ import SnapKit
 import Then
 import UIKit
 
-/// The choices behind *Compress…*: a name, the format with its zip level,
-/// password and encryption, and where the archive goes. A form sheet on
-/// iPad, a page sheet on iPhone.
 final class CompressViewController: UIViewController {
     struct Choice {
         var name: String
@@ -21,7 +18,6 @@ final class CompressViewController: UIViewController {
 
     private var name: String
     private var directory: String
-    private let itemCount: Int
     private let link: any LocalFileAccess
     private var format: ArchiveFormat = .zip
     private var level: ZipCompression = .balanced
@@ -32,61 +28,26 @@ final class CompressViewController: UIViewController {
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Section, Row>!
 
-    init(
-        suggestedName: String,
-        directory: String,
-        itemCount: Int,
-        link: any LocalFileAccess,
-        confirm: @escaping (Choice) -> Void,
-    ) {
+    init(suggestedName: String, directory: String, link: any LocalFileAccess, confirm: @escaping (Choice) -> Void) {
         name = suggestedName
         self.directory = directory
-        self.itemCount = itemCount
         self.link = link
         self.confirm = confirm
         super.init(nibName: nil, bundle: nil)
         title = String(localized: "Compress")
-        navigationItem.leftBarButtonItem = UIBarButtonItem(
-            image: UIImage(systemName: "xmark"),
-            primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) },
-        )
-        navigationItem.leftBarButtonItem?.accessibilityLabel = String(localized: "Cancel")
+        navigationItem.leftBarButtonItem = UIBarButtonItem.icon(systemName: "xmark", label: String(localized: "Cancel")) { [weak self] in
+            self?.dismiss(animated: true)
+        }
         navigationItem.rightBarButtonItem = UIBarButtonItem(
-            title: String(localized: "Compress"),
-            style: .done,
-            target: self,
-            action: #selector(commit),
+            title: String(localized: "Compress"), style: .done, target: self, action: #selector(commit),
         )
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    /// Wrapped in its navigation controller; the sheet helper sizes it.
-    static func present(
-        from presenter: UIViewController,
-        suggestedName: String,
-        directory: String,
-        itemCount: Int,
-        link: any LocalFileAccess,
-        confirm: @escaping (Choice) -> Void,
-    ) {
-        let form = CompressViewController(
-            suggestedName: suggestedName,
-            directory: directory,
-            itemCount: itemCount,
-            link: link,
-            confirm: confirm,
-        )
-        presenter.presentAsSheet(UINavigationController(rootViewController: form))
-    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("not supported") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
-
         let configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped).with {
             $0.headerMode = .supplementary
             $0.footerMode = .supplementary
@@ -94,13 +55,12 @@ final class CompressViewController: UIViewController {
         collectionView = UICollectionView(
             frame: .zero,
             collectionViewLayout: UICollectionViewCompositionalLayout.list(using: configuration),
-        )
-        collectionView.keyboardDismissMode = .onDrag
-        collectionView.delegate = self
-        view.addSubview(collectionView)
-        collectionView.snp.makeConstraints { make in
-            make.edges.equalToSuperview()
+        ).then {
+            $0.keyboardDismissMode = .onDrag
+            $0.delegate = self
         }
+        view.addSubview(collectionView)
+        collectionView.snp.makeConstraints { $0.edges.equalToSuperview() }
         buildDataSource()
         apply()
     }
@@ -108,11 +68,9 @@ final class CompressViewController: UIViewController {
     private func buildDataSource() {
         let field = UICollectionView.CellRegistration<TextFieldCell, Row> { [weak self] cell, _, _ in
             guard let self else { return }
-            cell.configure(
-                text: name,
-                placeholder: String(localized: "Archive name"),
-                suffix: "." + format.filenameExtension,
-            ) { self.name = $0 }
+            cell.configure(text: name, placeholder: String(localized: "Archive name"), suffix: "." + format.filenameExtension) {
+                self.name = $0
+            }
         }
         let choice = UICollectionView.CellRegistration<UICollectionViewListCell, Row> { [weak self] cell, _, row in
             guard let self else { return }
@@ -121,47 +79,23 @@ final class CompressViewController: UIViewController {
             switch row {
             case .format:
                 content.text = String(localized: "Format")
-                cell.accessories = [
-                    menuAccessory(
-                        ArchiveFormat.allCases,
-                        selected: format,
-                        title: Self.title(for:),
-                        label: content.text,
-                    ) { self.format = $0 },
-                ]
+                cell.accessories = [menuAccessory(ArchiveFormat.allCases, selected: format, title: Self.title(for:), label: content.text) { self.format = $0 }]
             case .level:
                 content.text = String(localized: "Compression")
-                cell.accessories = [
-                    menuAccessory(
-                        ZipCompression.allCases,
-                        selected: level,
-                        title: Self.title(for:),
-                        label: content.text,
-                    ) { self.level = $0 },
-                ]
+                cell.accessories = [menuAccessory(ZipCompression.allCases, selected: level, title: Self.title(for:), label: content.text) { self.level = $0 }]
             case .encryption:
                 content.text = String(localized: "Encryption")
-                cell.accessories = [
-                    menuAccessory(
-                        ZipEncryption.allCases,
-                        selected: encryption,
-                        title: Self.title(for:),
-                        label: content.text,
-                    ) { self.encryption = $0 },
-                ]
+                cell.accessories = [menuAccessory(ZipEncryption.allCases, selected: encryption, title: Self.title(for:), label: content.text) { self.encryption = $0 }]
             case .password:
                 content.text = String(localized: "Password")
-                content.secondaryText = password.isEmpty
-                    ? String(localized: "None")
-                    : String(repeating: "•", count: 8)
+                content.secondaryText = password.isEmpty ? String(localized: "None") : String(repeating: "•", count: 8)
                 cell.accessories = [.disclosureIndicator()]
             case .destination:
                 content.text = String(localized: "Save To")
                 content.secondaryText = directory
                 content.secondaryTextProperties.lineBreakMode = .byTruncatingMiddle
                 cell.accessories = [.disclosureIndicator()]
-            case .name:
-                return
+            case .name: return
             }
             cell.contentConfiguration = content
         }
@@ -191,14 +125,8 @@ final class CompressViewController: UIViewController {
         }
     }
 
-    /// A pop-up button on the trailing edge. `changesSelectionAsPrimaryAction`
-    /// draws its own up/down indicator; a second chevron here doubled it.
     private func menuAccessory<Value: Equatable>(
-        _ values: [Value],
-        selected: Value,
-        title: @escaping (Value) -> String,
-        label: String?,
-        choose: @escaping (Value) -> Void,
+        _ values: [Value], selected: Value, title: @escaping (Value) -> String, label: String?, choose: @escaping (Value) -> Void,
     ) -> UICellAccessory {
         let button = UIButton(configuration: .plain()).then {
             $0.menu = UIMenu(children: values.map { value in
@@ -210,8 +138,6 @@ final class CompressViewController: UIViewController {
             $0.showsMenuAsPrimaryAction = true
             $0.changesSelectionAsPrimaryAction = true
             $0.configuration?.baseForegroundColor = .secondaryLabel
-            // The button draws only its chosen value; the row's title is the
-            // name of the setting, so the choice has to move into the value.
             $0.accessibilityLabel = label
             $0.accessibilityValue = title(selected)
         }
@@ -224,14 +150,11 @@ final class CompressViewController: UIViewController {
             String(localized: "Only ZIP archives can be protected with a password.")
         case .options where !password.isEmpty:
             encryption == .aes256
-                ? String(
-                    localized: "AES-256 provides strong encryption, but some older tools cannot open these archives.",
-                )
+                ? String(localized: "AES-256 provides strong encryption, but some older tools cannot open these archives.")
                 : String(localized: "ZipCrypto offers broad compatibility but weak password protection.")
         case .destination:
             String(localized: "The archive will be created in this folder.")
-        default:
-            nil
+        default: nil
         }
     }
 
@@ -240,14 +163,11 @@ final class CompressViewController: UIViewController {
         snapshot.appendSections(Section.allCases)
         snapshot.appendItems([.name], toSection: .name)
         var options: [Row] = [.format]
-        if format == .zip {
-            options += password.isEmpty ? [.level, .password] : [.level, .password, .encryption]
-        }
+        if format == .zip { options += password.isEmpty ? [.level, .password] : [.level, .password, .encryption] }
         snapshot.appendItems(options, toSection: .options)
         snapshot.appendItems([.destination], toSection: .destination)
         snapshot.reconfigureItems(snapshot.itemIdentifiers)
         dataSource.apply(snapshot, animatingDifferences: dataSource.snapshot().numberOfItems > 0)
-        // The footer reads the live state; the snapshot does not carry it.
         for view in collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionFooter) {
             guard let cell = view as? UICollectionViewListCell,
                   var content = cell.contentConfiguration as? UIListContentConfiguration,
@@ -257,10 +177,6 @@ final class CompressViewController: UIViewController {
         }
     }
 
-    // MARK: - Password
-
-    /// Typed twice, the way the Web UI sets its password: a typo in a
-    /// password nobody can see is an archive nobody can open.
     private func promptPassword() {
         let first = AlertInputViewController(
             title: String.LocalizationValue("Set Password"),
@@ -299,9 +215,7 @@ final class CompressViewController: UIViewController {
     }
 
     private func promptDestination() {
-        let picker = SaveDestinationViewController(
-            link: link,
-        ) { [weak self] url in
+        let picker = SaveDestinationViewController(link: link) { [weak self] url in
             self?.directory = url.path
             self?.apply()
         }
@@ -314,9 +228,7 @@ final class CompressViewController: UIViewController {
         guard FilaGuard.isComponent(trimmed) else {
             FeedbackAlert.show(
                 String(localized: "Invalid Name"),
-                message: String(
-                    localized: "Enter an archive name without slashes. “.” and “..” cannot be used.",
-                ),
+                message: String(localized: "Enter an archive name without slashes. “.” and “..” cannot be used."),
             )
             return
         }
@@ -332,8 +244,6 @@ final class CompressViewController: UIViewController {
         )
         dismiss(animated: true) { self.confirm(choice) }
     }
-
-    // MARK: - Titles
 
     private static func title(for format: ArchiveFormat) -> String {
         switch format {
@@ -367,10 +277,7 @@ final class CompressViewController: UIViewController {
 
 extension CompressViewController: UICollectionViewDelegate {
     func collectionView(_: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        switch dataSource.itemIdentifier(for: indexPath) {
-        case .password, .destination: true
-        default: false
-        }
+        dataSource.itemIdentifier(for: indexPath) == .password || dataSource.itemIdentifier(for: indexPath) == .destination
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
@@ -384,8 +291,6 @@ extension CompressViewController: UICollectionViewDelegate {
     }
 }
 
-/// One text field in a grouped row, with the fixed suffix — the extension
-/// the format decides — drawn after it.
 private final class TextFieldCell: UICollectionViewListCell {
     private let field = UITextField()
     private let suffixLabel = UILabel()
@@ -413,21 +318,17 @@ private final class TextFieldCell: UICollectionViewListCell {
             $0.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
         let row = UIStackView(arrangedSubviews: [field, suffixLabel]).then {
-            $0.axis = .horizontal
             $0.alignment = .center
             $0.spacing = FilaUI.Spacing.compact
         }
         contentView.addSubview(row)
-        row.snp.makeConstraints { make in
-            make.edges.equalTo(contentView.layoutMarginsGuide)
-            make.height.greaterThanOrEqualTo(FilaUI.minimumTapTarget - 2 * FilaUI.Spacing.small)
+        row.snp.makeConstraints {
+            $0.edges.equalTo(contentView.layoutMarginsGuide)
+            $0.height.greaterThanOrEqualTo(FilaUI.minimumTapTarget - 2 * FilaUI.Spacing.small)
         }
     }
 
-    @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
+    @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("not supported") }
 
     func configure(text: String, placeholder: String, suffix: String, onChange: @escaping (String) -> Void) {
         field.text = text
@@ -437,11 +338,6 @@ private final class TextFieldCell: UICollectionViewListCell {
         self.onChange = onChange
     }
 
-    @objc private func changed() {
-        onChange?(field.text ?? "")
-    }
-
-    @objc private func finishTextEntry(_ sender: UITextField) {
-        sender.resignFirstResponder()
-    }
+    @objc private func changed() { onChange?(field.text ?? "") }
+    @objc private func finishTextEntry(_ sender: UITextField) { sender.resignFirstResponder() }
 }

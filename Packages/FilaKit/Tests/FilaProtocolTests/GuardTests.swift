@@ -3,9 +3,6 @@ import Darwin
 import Foundation
 import Testing
 
-// The guard is pure logic and it is the branch that, wrong, bricks a phone. It
-// runs on the Mac against a real filesystem: no device, no simulator.
-
 @Suite("Path normalisation")
 struct NormalizeTests {
     @Test
@@ -32,27 +29,20 @@ struct NormalizeTests {
 @Suite("Destruction guard")
 struct DestructionGuardTests {
     private let bootstrap = "/var/jb"
-
-    private func isProtected(_ path: String) -> Bool {
-        FilaGuard.isDestructionProtected(path, bootstrapRoot: bootstrap)
-    }
+    private func isProtected(_ path: String) -> Bool { FilaGuard.isDestructionProtected(path, bootstrapRoot: bootstrap) }
 
     @Test
     func `Refuses the nodes that keep the device bootable`() {
-        #expect(isProtected("/"))
-        #expect(isProtected("/private/var/mobile"))
-        #expect(isProtected("/private"))
-        #expect(isProtected("/System"))
-        #expect(isProtected(bootstrap))
-        #expect(isProtected(bootstrap + "/usr"))
+        for path in ["/", "/private/var/mobile", "/private", "/System", bootstrap, bootstrap + "/usr"] {
+            #expect(isProtected(path))
+        }
     }
 
     @Test
     func `Leaves everything inside them editable — which is the point of the app`() {
-        #expect(!isProtected("/private/var/mobile/Media/DCIM"))
-        #expect(!isProtected("/System/Library/CoreServices/SpringBoard.app"))
-        #expect(!isProtected(bootstrap + "/usr/bin/dpkg"))
-        #expect(!isProtected("/private/var/mobile/Documents"))
+        for path in ["/private/var/mobile/Media/DCIM", "/System/Library/CoreServices/SpringBoard.app", bootstrap + "/usr/bin/dpkg", "/private/var/mobile/Documents"] {
+            #expect(!isProtected(path))
+        }
     }
 
     @Test
@@ -69,35 +59,22 @@ struct DestructionGuardTests {
 
 @Suite("Filesystem assumptions the guard depends on")
 struct CanonicalPathTests {
-    /// The guard compares canonical paths and trusts `realpath(3)` to have
-    /// collapsed the symlinks Apple platforms ship. If that stopped holding,
-    /// every entry under `/private` would be bypassable by spelling the path
-    /// `/var/...` instead.
     @Test
     func `/var and /etc resolve into /private`() {
         #expect(realpathString("/var") == "/private/var")
         #expect(realpathString("/etc") == "/private/etc")
     }
 
-    /// A symlink pointing at a protected directory must not launder it: the
-    /// daemon resolves before it decides, so the resolved path is what the
-    /// guard sees.
     @Test
     func `A symlink to a protected directory does not launder it`() throws {
         let scratch = try makeScratchDirectory()
         defer { try? FileManager.default.removeItem(atPath: scratch) }
-
-        // `/usr` rather than `/private/var/mobile`: these run on macOS, and
-        // realpath(3) returns nothing for a link whose target does not exist.
         let link = scratch + "/looks-harmless"
         #expect(symlink("/usr", link) == 0, "symlink failed: \(String(cString: strerror(errno)))")
-
         #expect(!FilaGuard.isDestructionProtected(link, bootstrapRoot: "/var/jb"))
         #expect(FilaGuard.isDestructionProtected(realpathString(link) ?? link, bootstrapRoot: "/var/jb"))
     }
 }
-
-// MARK: - Support
 
 func makeScratchDirectory() throws -> String {
     var template = Array((NSTemporaryDirectory() + "fila-tests.XXXXXX").utf8CString)
@@ -109,8 +86,5 @@ func makeScratchDirectory() throws -> String {
 
 func realpathString(_ path: String) -> String? {
     var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-    let resolved = path.withCString { source in
-        buffer.withUnsafeMutableBufferPointer { realpath(source, $0.baseAddress) }
-    }
-    return resolved.map { _ in String(cString: buffer) }
+    return path.withCString { source in buffer.withUnsafeMutableBufferPointer { realpath(source, $0.baseAddress) } }.map { _ in String(cString: buffer) }
 }

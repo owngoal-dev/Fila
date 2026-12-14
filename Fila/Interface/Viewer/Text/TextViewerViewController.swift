@@ -8,52 +8,25 @@ import SnapKit
 import Then
 import UIKit
 
-/// Reads a text file. Writes one only when asked to.
-///
-/// Opening a file gives a **viewer**: the text is selectable, the keyboard
-/// never appears, and nothing a finger lands on can change a byte. *Edit*
-/// in the file menu turns it into an editor; Save lives in that same menu.
-/// That order matters more here than in an ordinary app —
-/// this screen writes as root over files that keep the device bootable, so
-/// read-only is the correct resting state and the mode has to be legible at a
-/// glance rather than inferred from whether a keyboard is up.
-///
-/// Highlighting is Runestone's, over a tree-sitter grammar chosen by
-/// `TextSyntax`; the previous hand-written text view carried a gutter and a
-/// find bar of its own and no grammar at all.
-///
-/// **Large files are refused, not streamed.** A windowed text editor is a text
-/// engine — every edit shifts every offset after it, and getting that subtly
-/// wrong writes the user's file back scrambled. Above
-/// `ViewerLimits.editableTextByteCount` the head is shown with the truncation
-/// stated on screen and editing disabled, and the hex viewer opens the rest.
-/// That is the honest version of "handles a large file"; the dishonest version
-/// is a save button that silently drops the tail.
 final class TextViewerViewController: TabContentViewController {
+    // Runestone lays out whole lines on the main thread; cut oversized lines and skip tree-sitter past 512 KiB.
+    private static let maxLineBytes = 1024 * 1024
+    private static let maxHighlightedBytes = 512 * 1024
+
     private let details: FileDetails
     private let file: DescriptorFile
     private let link: any LocalFileAccess
 
-    let textView = RunestoneEditorView.new()
-    let findBar = FindBar()
+    private let textView = RunestoneEditorView.new()
+    private let findBar = FindBar()
     private var pendingNotice: String?
-    /// A grammar the reader picked by hand for this document, by its name in
-    /// `TextSyntax.choices`. Nil means the file's own detection decides.
     private var chosenLanguage: String?
 
-    /// What the bytes decoded as, and what a save re-encodes with, byte-order
-    /// mark included. See `TextEncoding`.
     private var encoding = TextEncoding(encoding: .utf8)
-    /// The file as it was read, or as the last save left it. See
-    /// `AtomicSave.save`.
     private var loadedIdentity: FileIdentity?
-    /// The last text known to be on disk. What Cancel restores.
     private var savedText = ""
     private var isTruncated = false
-    /// The file broke every line with CRLF, so a save writes the breaks the
-    /// editor inserted as CRLF too rather than leaving the file mixed.
     private var usesCRLF = false
-    /// False for a truncated file and for one that could not be read at all.
     private var canEdit = false
     private var isEditingFile = false
     private var isSaving = false
@@ -65,36 +38,15 @@ final class TextViewerViewController: TabContentViewController {
         }
     }
 
-    private lazy var cancelItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(
-            image: UIImage(systemName: "xmark"),
-            style: .plain,
-            target: self,
-            action: #selector(stopEditing),
-        )
-        item.accessibilityLabel = String(localized: "Cancel")
-        return item
-    }()
-
-    /// Edit and Save are bar buttons, not menu rows: the mode a page is in
-    /// has to be visible without opening anything, and leaving it is one tap.
-    private lazy var editItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(
-            image: UIImage(systemName: "pencil"),
-            primaryAction: UIAction { [weak self] _ in self?.startEditing() },
-        )
-        item.accessibilityLabel = String(localized: "Edit")
-        return item
-    }()
-
-    private lazy var saveItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(
-            image: UIImage(systemName: "checkmark"),
-            primaryAction: UIAction { [weak self] _ in self?.save() },
-        )
-        item.accessibilityLabel = String(localized: "Save")
-        return item
-    }()
+    private lazy var cancelItem = UIBarButtonItem.viewerAction(symbol: "xmark", label: String(localized: "Cancel")) { [weak self] in
+        self?.stopEditing()
+    }
+    private lazy var editItem = UIBarButtonItem.viewerAction(symbol: "pencil", label: String(localized: "Edit")) { [weak self] in
+        self?.startEditing()
+    }
+    private lazy var saveItem = UIBarButtonItem.viewerAction(symbol: "checkmark", label: String(localized: "Save")) { [weak self] in
+        self?.save()
+    }
 
     init(details: FileDetails, file: DescriptorFile, link: any LocalFileAccess) {
         self.details = details
@@ -104,9 +56,7 @@ final class TextViewerViewController: TabContentViewController {
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -135,10 +85,6 @@ final class TextViewerViewController: TabContentViewController {
             $0.onFind = { [weak self] term, forwards in self?.find(term, forwards: forwards) }
             $0.onDismiss = { [weak self] in self?.toggleFind() }
         }
-
-        // A file viewer shows the file, not the whitespace inside it; the
-        // defaults draw every tab and space as a symbol, and the spell checker
-        // underlines every identifier in a config file.
         textView.do {
             $0.showTabs = false
             $0.showSpaces = false
@@ -150,56 +96,27 @@ final class TextViewerViewController: TabContentViewController {
             $0.isLineWrappingEnabled = AppPreferences.shared.wrapsLines
             $0.isEditable = false
             $0.editorDelegate = self
-            // A long line scrolls sideways, but the indicator for it draws a
-            // grey rule right above the bottom bar and reads as a divider.
             $0.showsHorizontalScrollIndicator = false
         }
-
-        // Hiding the find bar removes its height from the editor.
-        let stack = UIStackView(arrangedSubviews: [textView, findBar])
-        stack.axis = .vertical
+        let stack = UIStackView(arrangedSubviews: [textView, findBar]).then { $0.axis = .vertical }
         view.addSubview(stack)
-
-        if #available(iOS 17.0, *) {
-            // Keep the editor and its gutter full-height when the keyboard is
-            // hidden; scroll-view insets keep the last line above the home bar.
-            view.keyboardLayoutGuide.usesBottomSafeArea = false
+        if #available(iOS 17.0, *) { view.keyboardLayoutGuide.usesBottomSafeArea = false }
+        stack.snp.makeConstraints {
+            $0.top.leading.trailing.equalToSuperview()
+            $0.bottom.equalTo(view.keyboardLayoutGuide.snp.top)
         }
-
-        // Up to the screen edge, not the safe area: the text view is a scroll
-        // view and insets its own content under the bar, which leaves the
-        // gutter running the full height behind it instead of stopping short
-        // in a white band.
-        stack.snp.makeConstraints { make in
-            make.top.equalToSuperview()
-            make.leading.trailing.equalToSuperview()
-            make.bottom.equalTo(view.keyboardLayoutGuide.snp.top)
-        }
-
-        // With the gutter running under the bar, the bar needs a background of
-        // its own. Before iOS 26 the scroll-edge appearance is transparent, so
-        // ask for the blurred material there; iOS 26's scroll edge effect
-        // already blurs whatever passes beneath.
         if #unavailable(iOS 26.0) {
-            navigationItem.scrollEdgeAppearance = UINavigationBarAppearance().then {
-                $0.configureWithDefaultBackground()
-            }
+            navigationItem.scrollEdgeAppearance = UINavigationBarAppearance().then { $0.configureWithDefaultBackground() }
         }
-
-        // Presented as a sheet, the pull-to-dismiss gesture is what would
-        // discard the edit; `isModalInPresentation` turns that gesture into
-        // this callback. The delegate hangs off whichever controller is
-        // actually presented — the navigation controller when there is one,
-        // otherwise the container this screen is embedded in.
         (navigationController ?? parent ?? self).presentationController?.delegate = self
     }
 
     private func loadContent() {
         do {
             try PreviewLimits.validate(byteCount: file.byteCount, format: .text)
-            let bytes = try file.byteCount > ViewerLimits.editableTextByteCount
-                ? file.read(at: 0, count: Int(ViewerLimits.textPreviewByteCount))
-                : file.readAll(limit: ViewerLimits.editableTextByteCount)
+            let bytes = try file.byteCount > PreviewLimits.textByteCount
+                ? file.read(at: 0, count: Int(PreviewLimits.textByteCount))
+                : file.readAll(limit: PreviewLimits.textByteCount)
             let budget = PreviewLimits.textPrefixByteCount(bytes)
             let cut = Self.longLineCut(in: bytes, upTo: budget)
             let data = Data(bytes.prefix(cut ?? budget))
@@ -240,10 +157,6 @@ final class TextViewerViewController: TabContentViewController {
         refreshBarItems()
     }
 
-    /// Where the first line longer than `ViewerLimits.textLineByteCount`
-    /// reaches that length, within the first `count` bytes; nil when every
-    /// line is shorter. The cut may split a character, which the truncated
-    /// decode allows for.
     private static func longLineCut(in data: Data, upTo count: Int) -> Int? {
         data.withUnsafeBytes { bytes in
             var lineStart = 0
@@ -251,7 +164,7 @@ final class TextViewerViewController: TabContentViewController {
                 let byte = bytes[offset]
                 if byte == 10 || byte == 13 {
                     lineStart = offset + 1
-                } else if offset - lineStart >= ViewerLimits.textLineByteCount {
+                } else if offset - lineStart >= maxLineBytes {
                     return offset
                 }
             }
@@ -259,7 +172,6 @@ final class TextViewerViewController: TabContentViewController {
         }
     }
 
-    /// True when the text has line breaks and every one is CRLF.
     private static func isUniformlyCRLF(_ text: String) -> Bool {
         var sawBreak = false
         var previous: UInt8 = 0
@@ -275,58 +187,34 @@ final class TextViewerViewController: TabContentViewController {
         return sawBreak && previous != 13
     }
 
-    /// `text` with every LF that has no CR before it written as CRLF. A file
-    /// that was all CRLF has no such LF of its own, so these are only the
-    /// breaks typed or pasted since: Runestone inserts LF and folds pasted CR
-    /// and CRLF into LF. Its own `.crlf` setting is not the answer — it
-    /// rewrites pasted text twice, and turns one pasted break into three.
+    // Runestone inserts LF and normalizes pasted breaks to LF; restore CRLF on save for CRLF files.
     private static func restoringCRLF(_ text: String) -> String {
         var bytes: [UInt8] = []
         bytes.reserveCapacity(text.utf8.count)
         var previous: UInt8 = 0
         for byte in text.utf8 {
-            if byte == 10, previous != 13 {
-                bytes.append(13)
-            }
+            if byte == 10, previous != 13 { bytes.append(13) }
             bytes.append(byte)
             previous = byte
         }
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    // MARK: - Text state and theme
-
-    /// Parses the text and hands it to the view in one go, which is what
-    /// `TextViewState` exists for: setting text, theme and language separately
-    /// re-parses the whole document once per property.
     private func apply(text: String) {
         let theme = ScaledEditorTheme.theme(for: traitCollection)
-        if let language = language(for: text) {
-            textView.setState(TextViewState(text: text, theme: theme, language: language))
-        } else {
-            textView.setState(TextViewState(text: text, theme: theme))
-        }
+        let state = language(for: text).map { TextViewState(text: text, theme: theme, language: $0) }
+            ?? TextViewState(text: text, theme: theme)
+        textView.setState(state)
         textView.backgroundColor = theme.backgroundColor
     }
 
-    /// Tree-sitter parses the whole string before the first line is drawn.
-    /// Past a point that stall is the only thing the grammar contributes to
-    /// a file nobody is reading for its syntax, so past that point there is
-    /// no grammar — chosen by hand or not.
     private func language(for text: String) -> TreeSitterLanguage? {
         guard AppPreferences.shared.highlightsSyntax, canHighlight(text) else { return nil }
-        if let chosenLanguage {
-            return TextSyntax.language(named: chosenLanguage)
-        }
-        return TextSyntax.language(for: details.path, text: text)
+        return chosenLanguage.flatMap(TextSyntax.language(named:)) ?? TextSyntax.language(for: details.path, text: text)
     }
 
-    private func canHighlight(_ text: String) -> Bool {
-        text.utf8.count <= ViewerLimits.highlightedTextByteCount
-    }
+    private func canHighlight(_ text: String) -> Bool { text.utf8.count <= Self.maxHighlightedBytes }
 
-    /// Change only the grammar so toggling colour preserves the document,
-    /// its selection, and the editor's undo history.
     private func applyLanguageMode() {
         if let language = language(for: textView.text) {
             textView.setLanguageMode(TreeSitterLanguageMode(language: language))
@@ -338,75 +226,51 @@ final class TextViewerViewController: TabContentViewController {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        let changed = previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle
+        guard previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle
             || previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
-        guard changed else { return }
-        // The theme alone, never the state: rebuilding the state here would
-        // re-parse the document and throw away the selection every time the
-        // system dimmed the screen.
+        else { return }
         let theme = ScaledEditorTheme.theme(for: traitCollection)
         textView.theme = theme
         textView.backgroundColor = theme.backgroundColor
     }
 
-    // MARK: - The bar, and the two modes
-
-    private var container: ViewerContainerViewController? {
-        parent as? ViewerContainerViewController
-    }
-
-    /// This screen's half of the navigation bar. The container copies it onto
-    /// the item the bar actually reads, so every change ends with a nudge.
     private func refreshBarItems() {
-        let name = URL(fileURLWithPath: details.path).lastPathComponent
-        navigationItem.title = name
+        navigationItem.title = URL(fileURLWithPath: details.path).lastPathComponent
         cancelItem.isEnabled = !isSaving
-
         navigationItem.hidesBackButton = isEditingFile
         navigationItem.leftBarButtonItem = isEditingFile ? cancelItem : nil
         saveItem.isEnabled = hasUnsavedChanges && !isSaving
         trailingNavigationItems = isEditingFile ? [saveItem] : (canEdit ? [editItem] : [])
 
-        container?.childMenuElements = menuElements()
-        container?.confirmReplacement = { [weak self] prepareToPresent, replace in
-            guard let self, !self.isSaving else { return }
-            guard hasUnsavedChanges else {
-                leaveEditing()
-                replace()
-                return
-            }
+        viewerContainer?.childMenuElements = menuElements()
+        viewerContainer?.confirmReplacement = { [weak self] prepareToPresent, replace in
+            guard let self, !isSaving else { return }
+            guard hasUnsavedChanges else { leaveEditing(); return replace() }
             prepareToPresent()
-            confirmDiscarding {
+            confirmDiscardChanges {
                 self.apply(text: self.savedText)
                 self.hasUnsavedChanges = false
                 self.leaveEditing()
                 replace()
             }
         }
-        container?.refreshBarItems()
+        viewerContainer?.refreshBarItems()
     }
 
-    /// This viewer's own group of the shared menu: find, and the two ways of
-    /// looking at text. Both settings are remembered across files.
     private func menuElements() -> [UIMenuElement] {
         let preferences = AppPreferences.shared
-        let find = UIAction(
-            title: String(localized: "Find"),
-            image: UIImage(systemName: "magnifyingglass"),
-        ) { [weak self] _ in self?.toggleFind() }
+        let find = UIAction(title: String(localized: "Find"), image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+            self?.toggleFind()
+        }
         let wrap = UIAction(
             title: String(localized: "Wrap Lines"),
-            // `text.word.spacing` is an iOS 16 symbol and draws nothing on 15.
-            image: UIImage(systemName: "arrow.turn.down.left"),
+            image: UIImage(systemName: "arrow.turn.down.left"), // iOS 15-safe symbol
             state: preferences.wrapsLines ? .on : .off,
         ) { [weak self] _ in
             AppPreferences.shared.wrapsLines.toggle()
             self?.textView.isLineWrappingEnabled = AppPreferences.shared.wrapsLines
             self?.refreshBarItems()
         }
-        // The switch, then the grammar: automatic for the file's own detection,
-        // or one picked by hand for a file that matches nothing (`.conf`, a log).
-        // Picking one turns highlighting on — that is what the tap meant.
         let toggle = UIAction(
             title: String(localized: "Syntax Highlighting"),
             state: preferences.highlightsSyntax ? .on : .off,
@@ -414,21 +278,17 @@ final class TextViewerViewController: TabContentViewController {
             AppPreferences.shared.highlightsSyntax.toggle()
             self?.applyLanguageMode()
         }
-        let tooLarge = !canHighlight(textView.text)
+        let disabled: UIMenuElement.Attributes = canHighlight(textView.text) ? [] : .disabled
         let automatic = UIAction(
             title: String(localized: "Automatic"),
-            attributes: tooLarge ? .disabled : [],
+            attributes: disabled,
             state: chosenLanguage == nil ? .on : .off,
         ) { [weak self] _ in
             self?.chosenLanguage = nil
             self?.applyLanguageMode()
         }
         let languages = TextSyntax.choices.map { choice in
-            UIAction(
-                title: choice.name,
-                attributes: tooLarge ? .disabled : [],
-                state: chosenLanguage == choice.name ? .on : .off,
-            ) { [weak self] _ in
+            UIAction(title: choice.name, attributes: disabled, state: chosenLanguage == choice.name ? .on : .off) { [weak self] _ in
                 self?.chosenLanguage = choice.name
                 AppPreferences.shared.highlightsSyntax = true
                 self?.applyLanguageMode()
@@ -437,14 +297,7 @@ final class TextViewerViewController: TabContentViewController {
         let highlight = UIMenu(
             title: String(localized: "Syntax Highlighting"),
             image: UIImage(systemName: "paintbrush"),
-            children: [
-                toggle,
-                UIMenu(
-                    title: String(localized: "Language"),
-                    options: .displayInline,
-                    children: [automatic] + languages,
-                ),
-            ],
+            children: [toggle, UIMenu(title: String(localized: "Language"), options: .displayInline, children: [automatic] + languages)],
         )
         return [find, wrap, highlight]
     }
@@ -457,10 +310,10 @@ final class TextViewerViewController: TabContentViewController {
         refreshBarItems()
     }
 
-    @objc private func stopEditing() {
+    private func stopEditing() {
         guard !isSaving else { return }
         guard hasUnsavedChanges else { return leaveEditing() }
-        confirmDiscarding { [weak self] in
+        confirmDiscardChanges { [weak self] in
             guard let self else { return }
             apply(text: savedText)
             hasUnsavedChanges = false
@@ -475,92 +328,91 @@ final class TextViewerViewController: TabContentViewController {
         refreshBarItems()
     }
 
-    // MARK: - Saving
-
     private func save() {
         guard canEdit, !isSaving else { return }
         let text = usesCRLF ? Self.restoringCRLF(textView.text) : textView.text
         guard let data = encoding.encode(text) else {
-            // Only reachable on a file that decoded as Latin-1: the user typed
-            // something outside those 256 values. Refusing out loud, because a
-            // Save button that does nothing is indistinguishable from a save.
-            presentSaveFailure(ViewerFailure.unsupportedContent(
+            return presentSaveFailure(ViewerFailure.unsupportedContent(
                 String(localized: "Some characters you typed cannot be saved in this file’s encoding. Remove them and try again."),
             ))
-            return
         }
-        guard data.count <= ViewerLimits.editableTextByteCount else {
-            presentSaveFailure(ViewerFailure.tooLarge(
-                byteCount: Int64(data.count),
-                limit: ViewerLimits.editableTextByteCount,
-            ))
-            return
+        guard data.count <= PreviewLimits.textByteCount else {
+            return presentSaveFailure(ViewerFailure.tooLarge(byteCount: Int64(data.count), limit: PreviewLimits.textByteCount))
         }
         isSaving = true
         textView.isEditable = false
         refreshBarItems()
-        // The screen's own path, which may be a link: the save lands on the
-        // file it leads to, and the link stays a link.
-        let path = details.path
-        let link = link
-        let loaded = loadedIdentity
+        let (path, link, loaded) = (details.path, link, loadedIdentity)
         Task { @MainActor [weak self] in
             do {
-                guard let presenter = self else { return }
-                switch try await AtomicSave.save(data, to: path, expecting: loaded, link: link, from: presenter) {
+                guard let self else { return }
+                switch try await AtomicSave.save(data, to: path, expecting: loaded, link: link, from: self) {
                 case let .saved(written):
-                    self?.loadedIdentity = written
-                    self?.savedText = text
-                    self?.isSaving = false
-                    self?.hasUnsavedChanges = false
-                    self?.leaveEditing()
+                    loadedIdentity = written
+                    savedText = text
+                    isSaving = false
+                    hasUnsavedChanges = false
+                    leaveEditing()
                 case .kept:
-                    // The file changed and the person kept it: still editing,
-                    // with Save there to press once they have looked.
-                    self?.isSaving = false
-                    self?.textView.isEditable = true
-                    self?.hasUnsavedChanges = true
-                    self?.refreshBarItems()
+                    resumeEditingAfterUnsavedSave()
                 }
             } catch {
-                // `hasUnsavedChanges` is already true, so its observer will
-                // not fire and Save would stay greyed out on the one screen
-                // where pressing it again is the whole point.
-                self?.isSaving = false
-                self?.textView.isEditable = true
-                self?.hasUnsavedChanges = true
-                self?.refreshBarItems()
+                self?.resumeEditingAfterUnsavedSave()
                 self?.presentSaveFailure(error)
             }
         }
     }
 
-    // MARK: - Leaving with unsaved changes
-
-    private func confirmDiscarding(_ leave: @escaping () -> Void) {
-        guard !isSaving else { return }
-        let alert = AlertViewController(
-            title: String.LocalizationValue("Unsaved Changes"),
-            message: String.LocalizationValue("Leaving now discards your changes. The file on disk is unchanged."),
-        ) { context in
-            context.addAction(title: String.LocalizationValue("Cancel")) {
-                context.dispose()
-            }
-            context.addAction(title: String.LocalizationValue("Discard"), attribute: .accent) {
-                context.dispose { leave() }
-            }
-        }
-        present(alert, animated: true)
+    private func resumeEditingAfterUnsavedSave() {
+        isSaving = false
+        textView.isEditable = true
+        hasUnsavedChanges = true
+        refreshBarItems()
     }
 
     private func presentSaveFailure(_ error: Error) {
         presentMessage(String(localized: "Unable to Save"), message: FailureMessage.text(for: error, whileWriting: true))
     }
+
+    private func toggleFind() {
+        findBar.isHidden.toggle()
+        if findBar.isHidden { findBar.endEditing(true) } else { findBar.becomeFirstResponderOnField() }
+    }
+
+    private func find(_ term: String, forwards: Bool) {
+        guard !term.isEmpty else { return findBar.showResult(nil) }
+        let text = textView.text as NSString
+        let selection = textView.selectedRange
+        var (first, last, target): (NSRange?, NSRange?, NSRange?) = (nil, nil, nil)
+        var (count, current, position) = (0, 0, 0)
+        while position < text.length {
+            let match = text.range(of: term, options: [.caseInsensitive], range: NSRange(location: position, length: text.length - position))
+            guard match.location != NSNotFound, match.length > 0 else { break }
+            count += 1
+            if first == nil { first = match }
+            last = match
+            if forwards ? (target == nil && match.location >= NSMaxRange(selection)) : NSMaxRange(match) <= selection.location {
+                target = match
+                current = count
+            }
+            position = NSMaxRange(match)
+        }
+        guard let first, let last else { return findBar.showResult(String(localized: "No results")) }
+        if target == nil {
+            target = forwards ? first : last
+            current = forwards ? 1 : count
+        }
+        guard let target else { return }
+        textView.selectedRange = target
+        textView.scrollRangeToVisible(target)
+        findBar.showResult(String(format: String(localized: "%lld of %lld"), Int64(current), Int64(count)))
+    }
 }
 
 extension TextViewerViewController: UIAdaptivePresentationControllerDelegate {
     func presentationControllerDidAttemptToDismiss(_: UIPresentationController) {
-        confirmDiscarding { [weak self] in
+        guard !isSaving else { return }
+        confirmDiscardChanges { [weak self] in
             guard let self else { return }
             hasUnsavedChanges = false
             dismiss(animated: true)
@@ -569,7 +421,5 @@ extension TextViewerViewController: UIAdaptivePresentationControllerDelegate {
 }
 
 extension TextViewerViewController: TextViewDelegate {
-    func textViewDidChange(_: TextView) {
-        hasUnsavedChanges = true
-    }
+    func textViewDidChange(_: TextView) { hasUnsavedChanges = true }
 }

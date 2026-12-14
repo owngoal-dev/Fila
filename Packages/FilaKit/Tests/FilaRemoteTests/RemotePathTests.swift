@@ -5,33 +5,23 @@ import NIOEmbedded
 import NIOHTTP1
 import Testing
 
-// The request target is written by whoever reached the port. Everything here is
-// about what happens to it before it becomes a path.
-
 @Suite("Request targets")
 struct RemotePathTests {
     @Test
     func `Decodes after splitting, so an escaped separator stays inside a name`() {
         #expect(RemotePath.components(of: "/a/b%20c") == ["a", "b c"])
-        // The whole reason to split first: decoded as one string this is
-        // `/a/../etc` and hands back the parent.
-        #expect(RemotePath.components(of: "/a/%2e%2e/etc") == nil)
-        #expect(RemotePath.components(of: "/a/b%2Fc") == nil)
+        #expect(RemotePath.components(of: "/a/%2e%2e/etc") == nil && RemotePath.components(of: "/a/b%2Fc") == nil)
     }
 
     @Test
     func `Refuses anything that could climb out`() {
-        #expect(RemotePath.components(of: "/../etc") == nil)
-        #expect(RemotePath.components(of: "/a/../../etc") == nil)
-        #expect(RemotePath.components(of: "/a/./b") == nil)
-        #expect(RemotePath.components(of: "/a/%00b") == nil)
-        #expect(RemotePath.components(of: "relative/path") == nil)
+        for bad in ["/../etc", "/a/../../etc", "/a/./b", "/a/%00b", "relative/path"] {
+            #expect(RemotePath.components(of: bad) == nil)
+        }
     }
 
     @Test
     func `A slash glued to a combining mark is still a slash`() {
-        // "/" plus U+0301 is one Character that is not "/": split or checked
-        // by Character, `..` and `\u{301}x` would pass as one name.
         #expect(RemotePath.components(of: "/a/../\u{301}x") == nil)
         #expect(RemotePath.components(of: "/a/%2E%2E%2F%CC%81x") == nil)
         #expect(RemotePath.components(of: "/a/b%2F%CC%81c") == nil)
@@ -55,14 +45,10 @@ struct RemotePathTests {
 
     @Test
     func `A URL in the query is not the target's scheme`() {
-        // Read as absolute form, this named `/victim.txt` — and a DELETE of
-        // `keep.txt` deleted the wrong file.
         #expect(RemotePath.components(of: "/keep.txt?ref=http://h/victim.txt") == ["keep.txt"])
         #expect(RemotePath.components(of: "/dir?x=http://h") == ["dir"])
         #expect(RemotePath.components(of: "/a#http://h/b") == ["a"])
-        // A path segment that merely contains one is a name, not an authority.
         #expect(RemotePath.components(of: "/a/http://h/b") == ["a", "http:", "h", "b"])
-        // An authority followed straight by a query is the collection root.
         #expect(RemotePath.components(of: "http://h?x=/y") == [])
     }
 
@@ -77,14 +63,10 @@ struct RemotePathTests {
 
     @Test
     func `An href the server publishes reads back as the path it was made from`() {
-        // A name that starts with a combining mark: split by Character, its
-        // slash would be escaped into the name as %2F, and refused coming back.
         for (path, root) in [("/r/\u{301}x", "/r"), ("/r/d/\u{301}x/y", "/r"), ("/\u{301}x", "/")] {
             let href = RemotePath.href(for: path, root: root, isCollection: false)
-            #expect(!href.contains("%2F"))
-            #expect(RemotePath.filesystemPath(for: href, root: root) == path)
+            #expect(!href.contains("%2F") && RemotePath.filesystemPath(for: href, root: root) == path)
         }
-        // The absolute form a Destination header carries, unescaped.
         #expect(RemotePath.components(of: "http://h/\u{301}x/y") == ["\u{301}x", "y"])
     }
 }
@@ -93,19 +75,13 @@ struct RemotePathTests {
 struct HTTPMessageTests {
     @Test
     func `Header names are case-insensitive, values keep their spelling`() {
-        let block = "PROPFIND /a HTTP/1.1\r\nHost: x\r\nDepth: 1\r\nCONTENT-LENGTH: 12\r\n"
-        let request = HTTPRequest.parse(Data(block.utf8))
-        #expect(request?.method == "PROPFIND")
-        #expect(request?.target == "/a")
-        #expect(request?.depth == "1")
-        #expect(request?.contentLength == 12)
-        #expect(request?.wantsKeepAlive == true)
+        let request = HTTPRequest.parse(Data("PROPFIND /a HTTP/1.1\r\nHost: x\r\nDepth: 1\r\nCONTENT-LENGTH: 12\r\n".utf8))
+        #expect(request?.method == "PROPFIND" && request?.target == "/a" && request?.depth == "1" && request?.contentLength == 12 && request?.wantsKeepAlive == true)
     }
 
     @Test
     func `An absent Depth means infinity, which is the one PROPFIND refuses`() {
-        let request = HTTPRequest.parse(Data("PROPFIND / HTTP/1.1\r\nHost: x\r\n".utf8))
-        #expect(request?.depth == "infinity")
+        #expect(HTTPRequest.parse(Data("PROPFIND / HTTP/1.1\r\nHost: x\r\n".utf8))?.depth == "infinity")
     }
 
     @Test
@@ -117,40 +93,14 @@ struct HTTPMessageTests {
 
     @Test
     func `Ranges, in the three forms a client sends`() {
-        func range(_ text: String?, size: Int64 = 100) -> ByteRange.Parsed {
-            ByteRange.parse(text, fileSize: size)
+        func range(_ text: String?, size: Int64 = 100) -> ByteRange.Parsed { ByteRange.parse(text, fileSize: size) }
+        for (header, expectedOffset, expectedCount) in [("bytes=0-9", Int64(0), Int64(10)), ("bytes=90-", 90, 10), ("bytes=-10", 90, 10), ("bytes=95-200", 95, 5)] {
+            if case let .range(value) = range(header) { #expect(value.offset == expectedOffset && value.count == expectedCount) }
+            else { Issue.record("\(header) should parse") }
         }
-        if case let .range(value) = range("bytes=0-9") {
-            #expect(value.offset == 0 && value.count == 10)
-        } else {
-            Issue.record("bytes=0-9 should parse")
-        }
-        if case let .range(value) = range("bytes=90-") {
-            #expect(value.offset == 90 && value.count == 10)
-        } else {
-            Issue.record("bytes=90- should parse")
-        }
-        if case let .range(value) = range("bytes=-10") {
-            #expect(value.offset == 90 && value.count == 10)
-        } else {
-            Issue.record("bytes=-10 should parse")
-        }
-        // Past the end is a 416, not a whole file.
-        if case .unsatisfiable = range("bytes=200-") {} else {
-            Issue.record("bytes=200- is unsatisfiable")
-        }
-        // Clamped rather than refused: asking for more than there is is legal.
-        if case let .range(value) = range("bytes=95-200") {
-            #expect(value.offset == 95 && value.count == 5)
-        } else {
-            Issue.record("bytes=95-200 should clamp")
-        }
-        if case .absent = range(nil) {} else {
-            Issue.record("no header means no range")
-        }
-        if case .absent = range("bytes=0-9,20-29") {} else {
-            Issue.record("multiple ranges fall back")
-        }
+        if case .unsatisfiable = range("bytes=200-") {} else { Issue.record("bytes=200- is unsatisfiable") }
+        if case .absent = range(nil) {} else { Issue.record("no header means no range") }
+        if case .absent = range("bytes=0-9,20-29") {} else { Issue.record("multiple ranges fall back") }
     }
 }
 
@@ -158,153 +108,69 @@ struct HTTPMessageTests {
 struct AuthenticationTests {
     private let nonces = DigestNonces()
 
-    /// Straight at the policy, with no server and no filesystem behind it: what
-    /// is under test is whether a credential is accepted, and nothing about a
-    /// connection changes that answer.
-    private func accepts(
-        _ authorization: String?,
-        method: String = "GET",
-        target: String = "/",
-        user: String = "fila",
-        password: String = "s3cret",
-    ) -> Bool {
-        HTTPAuthentication.isAuthorized(
-            request(authorization, method: method, target: target),
-            username: user,
-            password: password,
-            nonces: nonces,
-        )
+    private func accepts(_ authorization: String?, method: String = "GET", target: String = "/", user: String = "fila", password: String = "s3cret") -> Bool {
+        HTTPAuthentication.isAuthorized(request(authorization, method: method, target: target), username: user, password: password, nonces: nonces)
     }
 
     private func request(_ authorization: String?, method: String = "GET", target: String = "/") -> HTTPRequest {
-        var text = "\(method) \(target) HTTP/1.1\r\nHost: x\r\n"
-        if let authorization {
-            text += "Authorization: \(authorization)\r\n"
-        }
-        return HTTPRequest.parse(Data(text.utf8))!
+        HTTPRequest.parse(Data(("\(method) \(target) HTTP/1.1\r\nHost: x\r\n" + (authorization.map { "Authorization: \($0)\r\n" } ?? "")).utf8))!
     }
 
-    /// What a client computes, so the test proves the server agrees with the
-    /// specification rather than with itself.
-    private func digest(
-        user: String,
-        password: String,
-        method: String,
-        uri: String,
-        nonce: String,
-        realm: String = HTTPAuthentication.realm,
-    ) -> String {
-        let ha1 = HTTPAuthentication.md5("\(user):\(realm):\(password)")
-        let ha2 = HTTPAuthentication.md5("\(method):\(uri)")
+    private func digest(user: String, password: String, method: String, uri: String, nonce: String, realm: String = HTTPAuthentication.realm) -> String {
+        let ha1 = HTTPAuthentication.md5("\(user):\(realm):\(password)"), ha2 = HTTPAuthentication.md5("\(method):\(uri)")
         let response = HTTPAuthentication.md5("\(ha1):\(nonce):00000001:abc123:auth:\(ha2)")
-        return """
-        Digest username="\(user)", realm="\(realm)", nonce="\(nonce)", uri="\(uri)", \
-        qop=auth, nc=00000001, cnonce="abc123", response="\(response)", algorithm=MD5
-        """
+        return #"Digest username="\#(user)", realm="\#(realm)", nonce="\#(nonce)", uri="\#(uri)", qop=auth, nc=00000001, cnonce="abc123", response="\#(response)", algorithm=MD5"#
     }
 
     @Test
     func `Only the right Basic credentials get in`() {
         let good = Data("fila:s3cret".utf8).base64EncodedString()
-        #expect(accepts("Basic \(good)"))
-        #expect(accepts("basic \(good)"))
-        #expect(!accepts(nil))
+        #expect(accepts("Basic \(good)") && accepts("basic \(good)") && !accepts(nil))
         #expect(!accepts("Basic \(Data("fila:wrong".utf8).base64EncodedString())"))
         #expect(!accepts("Basic \(Data("other:s3cret".utf8).base64EncodedString())"))
         #expect(!accepts("Basic not-base64!!"))
-        // A password with a colon in it is one string, not two.
-        #expect(accepts(
-            "Basic \(Data("a:b:c".utf8).base64EncodedString())",
-            user: "a",
-            password: "b:c",
-        ))
+        #expect(accepts("Basic \(Data("a:b:c".utf8).base64EncodedString())", user: "a", password: "b:c"))
     }
 
     @Test
     func `Digest is accepted, and is bound to the method and the path`() {
         let nonce = nonces.issue()
-
         #expect(accepts(digest(user: "fila", password: "s3cret", method: "GET", uri: "/", nonce: nonce)))
         #expect(!accepts(digest(user: "fila", password: "wrong", method: "GET", uri: "/", nonce: nonce)))
-        // The digest of a GET replayed as a DELETE must not verify: the method
-        // is inside the hash for exactly this reason.
-        #expect(!accepts(
-            digest(user: "fila", password: "s3cret", method: "GET", uri: "/", nonce: nonce),
-            method: "DELETE",
-        ))
-        // A nonce we never issued is a nonce the client chose.
+        #expect(!accepts(digest(user: "fila", password: "s3cret", method: "GET", uri: "/", nonce: nonce), method: "DELETE"))
         #expect(!accepts(digest(user: "fila", password: "s3cret", method: "GET", uri: "/", nonce: "made-up")))
-        // The credential is bound to the path in the request line, not just to
-        // whatever path the client hashed. Without this comparison a captured
-        // header would be valid against every path for the nonce's lifetime,
-        // and the one holding it would choose the target.
-        #expect(!accepts(
-            digest(user: "fila", password: "s3cret", method: "GET", uri: "/", nonce: nonce),
-            target: "/somewhere/else",
-        ))
-        #expect(accepts(
-            digest(user: "fila", password: "s3cret", method: "GET", uri: "/a/b", nonce: nonce),
-            target: "/a/b",
-        ))
-        // The same resource spelled the way macOS spells a Destination.
-        #expect(accepts(
-            digest(user: "fila", password: "s3cret", method: "GET", uri: "http://host:8080/a/b", nonce: nonce),
-            target: "/a/b",
-        ))
-        // A target the server will refuse anyway still authenticates, so the
-        // client is told 400 rather than being sent back to the password box.
-        #expect(accepts(
-            digest(user: "fila", password: "s3cret", method: "GET", uri: "/%2e%2e/etc", nonce: nonce),
-            target: "/%2e%2e/etc",
-        ))
-        // A different realm gives a different HA1, and must not be accepted
-        // just because the client said so.
-        #expect(!accepts(
-            digest(user: "fila", password: "s3cret", method: "GET", uri: "/", nonce: nonce, realm: "Other"),
-        ))
+        #expect(!accepts(digest(user: "fila", password: "s3cret", method: "GET", uri: "/", nonce: nonce), target: "/somewhere/else"))
+        #expect(accepts(digest(user: "fila", password: "s3cret", method: "GET", uri: "/a/b", nonce: nonce), target: "/a/b"))
+        #expect(accepts(digest(user: "fila", password: "s3cret", method: "GET", uri: "http://host:8080/a/b", nonce: nonce), target: "/a/b"))
+        #expect(accepts(digest(user: "fila", password: "s3cret", method: "GET", uri: "/%2e%2e/etc", nonce: nonce), target: "/%2e%2e/etc"))
+        #expect(!accepts(digest(user: "fila", password: "s3cret", method: "GET", uri: "/", nonce: nonce, realm: "Other")))
     }
 
     @Test
     func `Header parsing keeps commas inside quoted values`() {
-        let fields = HTTPAuthentication.parse(
-            #"Digest username="a,b", realm="Fila", nc=00000001, response="deadbeef""#,
-        )
-        #expect(fields["username"] == "a,b")
-        #expect(fields["realm"] == "Fila")
-        #expect(fields["nc"] == "00000001")
-        #expect(fields["response"] == "deadbeef")
+        let fields = HTTPAuthentication.parse(#"Digest username="a,b", realm="Fila", nc=00000001, response="deadbeef""#)
+        #expect(fields["username"] == "a,b" && fields["realm"] == "Fila" && fields["nc"] == "00000001" && fields["response"] == "deadbeef")
     }
 
     @Test
     func `A 401 offers Digest before Basic, and offers nothing else`() {
         let offered = HTTPAuthentication.challenges(nonces: nonces)
-        #expect(offered.count == 2)
-        #expect(offered[0].hasPrefix("Digest "))
-        #expect(offered[1].hasPrefix("Basic "))
-        #expect(offered[0].contains("qop=\"auth\""))
+        #expect(offered.count == 2 && offered[0].hasPrefix("Digest ") && offered[1].hasPrefix("Basic ") && offered[0].contains("qop=\"auth\""))
     }
 
     @Test
     func `Only a nonce the server no longer knows is called stale`() {
-        // `stale=true` tells a client its password was fine and only the nonce
-        // was old, so it retries silently with the same password. Said to a
-        // wrong password under a live nonce, that is a loop with no prompt.
-        let live = nonces.issue()
-        let wrong = request(digest(user: "fila", password: "wrong", method: "GET", uri: "/", nonce: live))
+        let wrong = request(digest(user: "fila", password: "wrong", method: "GET", uri: "/", nonce: nonces.issue()))
         #expect(!HTTPAuthentication.challenges(nonces: nonces, for: wrong)[0].contains("stale=true"))
-
         let forgotten = request(digest(user: "fila", password: "s3cret", method: "GET", uri: "/", nonce: "expired"))
         #expect(HTTPAuthentication.challenges(nonces: nonces, for: forgotten)[0].contains("stale=true"))
-
-        // No Digest attempt at all is not stale either.
         #expect(!HTTPAuthentication.challenges(nonces: nonces, for: request(nil))[0].contains("stale=true"))
     }
 
     @Test
     func `A server with no password refuses to start`() {
-        let server = WebDAVServer(service: LocalService())
         #expect(throws: WebDAVServer.StartFailure.passwordRequired) {
-            try server.start(.init(port: 0, username: "fila", password: "", advertisesBonjour: false))
+            try WebDAVServer(service: LocalService()).start(.init(port: 0, username: "fila", password: "", advertisesBonjour: false))
         }
     }
 }
@@ -313,13 +179,10 @@ struct AuthenticationTests {
 struct DAVXMLTests {
     @Test
     func `A file named with markup does not break the listing`() {
-        #expect(DAVXML.escape("a & b") == "a &amp; b")
-        #expect(DAVXML.escape("<x>") == "&lt;x&gt;")
-        #expect(DAVXML.escape("\"'") == "&quot;&apos;")
+        #expect(DAVXML.escape("a & b") == "a &amp; b" && DAVXML.escape("<x>") == "&lt;x&gt;" && DAVXML.escape("\"'") == "&quot;&apos;")
     }
 }
 
-/// Exercise the production NIO parser synchronously on its creating thread.
 private extension HTTPRequest {
     static func parse(_ block: Data) -> HTTPRequest? {
         let channel = EmbeddedChannel(handler: ByteToMessageHandler(HTTPRequestDecoder()))
@@ -327,9 +190,7 @@ private extension HTTPRequest {
         do {
             _ = try channel.writeInbound(ByteBuffer(bytes: block + Data("\r\n".utf8)))
             while let part = try channel.readInbound(as: HTTPServerRequestPart.self) {
-                if case let .head(head) = part {
-                    return HTTPRequest(head)
-                }
+                if case let .head(head) = part { return HTTPRequest(head) }
             }
         } catch { return nil }
         return nil

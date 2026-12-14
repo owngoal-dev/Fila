@@ -11,7 +11,6 @@ final class MusicTrackPreviewCell: UITableViewCell {
         $0.textAlignment = .center
         $0.numberOfLines = 0
     }
-
     private let subtitleLabel = UILabel().then {
         $0.font = .preferredFont(forTextStyle: .subheadline)
         $0.adjustsFontForContentSizeCategory = true
@@ -30,27 +29,23 @@ final class MusicTrackPreviewCell: UITableViewCell {
         }
         contentView.addSubview(artwork)
         contentView.addSubview(labels)
-        artwork.snp.makeConstraints { make in
-            make.top.equalToSuperview().offset(FilaUI.Spacing.large)
-            make.centerX.equalToSuperview()
-            make.width.lessThanOrEqualTo(192)
-            make.width.equalTo(contentView.safeAreaLayoutGuide).offset(-FilaUI.Spacing.large * 2).priority(.high)
-            make.height.equalTo(artwork.snp.width)
+        artwork.snp.makeConstraints {
+            $0.top.equalToSuperview().offset(FilaUI.Spacing.large)
+            $0.centerX.equalToSuperview()
+            $0.width.lessThanOrEqualTo(192)
+            $0.width.equalTo(contentView.safeAreaLayoutGuide).offset(-FilaUI.Spacing.large * 2).priority(.high)
+            $0.height.equalTo(artwork.snp.width)
         }
-        labels.snp.makeConstraints { make in
-            make.top.equalTo(artwork.snp.bottom).offset(FilaUI.Spacing.medium)
-            make.leading.trailing.equalTo(contentView.safeAreaLayoutGuide).inset(FilaUI.Spacing.large)
-            make.bottom.equalToSuperview().inset(FilaUI.Spacing.large)
+        labels.snp.makeConstraints {
+            $0.top.equalTo(artwork.snp.bottom).offset(FilaUI.Spacing.medium)
+            $0.leading.trailing.equalTo(contentView.safeAreaLayoutGuide).inset(FilaUI.Spacing.large)
+            $0.bottom.equalToSuperview().inset(FilaUI.Spacing.large)
         }
-        // One element: the song's name and who made it are one sentence,
-        // and the artwork above them is already switched off.
         isAccessibilityElement = true
     }
 
     @available(*, unavailable)
-    required init?(coder _: NSCoder) {
-        fatalError("init(coder:) is not used")
-    }
+    required init?(coder _: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -64,7 +59,6 @@ final class MusicTrackPreviewCell: UITableViewCell {
         titleLabel.text = title.isEmpty ? String(localized: "Untitled", bundle: MusicLibraryBackend.bundle) : title
         subtitleLabel.text = [artist, album].filter { !$0.isEmpty }.joined(separator: " · ")
         artwork.show(id: track.id, pixelSize: 512)
-        accessibilityLabel = [titleLabel.text, artist, album]
-            .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityLabel = [titleLabel.text, artist, album].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
