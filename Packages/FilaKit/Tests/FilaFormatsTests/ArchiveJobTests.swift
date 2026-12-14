@@ -104,6 +104,49 @@ struct ArchiveJobTests {
     }
 
     @Test
+    func `An archive password never appears in progress, notes, or failure paths`() throws {
+        try withScratch { scratch in
+            let tree = try makeTree(in: scratch)
+            let archive = scratch.appendingPathComponent("locked.zip")
+            let secret = "fila-unique-secret-password-948271"
+            let wrongSecret = "fila-unique-wrong-password-172849"
+
+            let compressed = run(JobRequest(
+                kind: .compress,
+                sources: [tree.path],
+                destination: archive.path,
+                archive: ArchiveOptions(format: .zip, encryption: .aes256, password: secret),
+            ))
+            #expect(compressed.outcome.code == .success)
+
+            let out = scratch.appendingPathComponent("out")
+            let failed = run(JobRequest(
+                kind: .extract,
+                sources: [archive.path],
+                destination: out.path,
+                overwrite: true,
+                archive: ArchiveOptions(password: wrongSecret),
+            ))
+            #expect(failed.outcome.code == .wrongPassword)
+
+            let extracted = run(JobRequest(
+                kind: .extract,
+                sources: [archive.path],
+                destination: out.path,
+                overwrite: true,
+                archive: ArchiveOptions(password: secret),
+            ))
+            #expect(extracted.outcome.code == .success)
+
+            for (result, token) in [(compressed, secret), (failed, wrongSecret), (extracted, secret)] {
+                #expect(result.outcome.path?.contains(token) != true)
+                #expect(!result.notes.contains { $0.contains(token) })
+                #expect(!result.progress.contains { $0.currentPath.contains(token) })
+            }
+        }
+    }
+
+    @Test
     func `A tar refuses a password rather than writing an archive that is not locked`() throws {
         try withScratch { scratch in
             let tree = try makeTree(in: scratch)

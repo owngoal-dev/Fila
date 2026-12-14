@@ -147,6 +147,45 @@ if [[ -n "$delete_icon_hits" ]]; then
     echo "$delete_icon_hits" >&2
 fi
 
+ellipsis_icon_hits="$(search '"ellipsis\.circle"' "${ui_roots[@]}")"
+if [[ -n "$ellipsis_icon_hits" ]]; then
+    error "action menus use the standard ellipsis symbol, not ellipsis.circle:"
+    echo "$ellipsis_icon_hits" >&2
+fi
+
+textfield_hits="$(search '\baddTextField\b' "${ui_roots[@]}")"
+if [[ -n "$textfield_hits" ]]; then
+    error "single-line alert input must use AlertInputViewController, not addTextField:"
+    echo "$textfield_hits" >&2
+fi
+
+prompt_hits="$(search 'navigationItem\.prompt[[:space:]]*=' "${ui_roots[@]}" \
+    | grep -vE 'navigationItem\.prompt[[:space:]]*=[[:space:]]*nil\b' || true)"
+if [[ -n "$prompt_hits" ]]; then
+    error "do not set navigationItem.prompt (it adds a second navigation bar row):"
+    echo "$prompt_hits" >&2
+fi
+
+autoresizing_hits="$(search '\bautoresizingMask\b' "${ui_roots[@]}")"
+if [[ -n "$autoresizing_hits" ]]; then
+    error "layout must use SnapKit, not autoresizingMask:"
+    echo "$autoresizing_hits" >&2
+fi
+
+formsheet_hits="$(search 'modalPresentationStyle[[:space:]]*=[[:space:]]*\.formSheet' "${ui_roots[@]}" \
+    | grep -v 'Fila/Interface/Shared/UIViewController+Sheet.swift' || true)"
+if [[ -n "$formsheet_hits" ]]; then
+    error "present form sheets via presentAsSheet / presentAsFormSheet in UIViewController+Sheet.swift:"
+    echo "$formsheet_hits" >&2
+fi
+
+preferred_size_hits="$(search 'preferredContentSize[[:space:]]*=' "${ui_roots[@]}" \
+    | grep -v -E 'Fila/Interface/Shared/UIViewController\+Sheet\.swift|Fila/Interface/Browser/FileBrowserViewController\+Interaction\.swift' || true)"
+if [[ -n "$preferred_size_hits" ]]; then
+    error "form sheet sizing belongs in UIViewController+Sheet.swift (popovers must be allowlisted in $0):"
+    echo "$preferred_size_hits" >&2
+fi
+
 # A file, a folder, an archive entry or an app is never drawn with an SF Symbol:
 # a glyph among pictures reads as a control. These files exist only to draw
 # those pictures, so any symbol in one of them is a file drawn as a glyph.
@@ -197,9 +236,8 @@ fi
 # use makes dyld require the dylib and the app dies at launch. `FilaXPC` reads
 # the same constants through C. See Packages/FilaKit/Sources/CFilaXPC.
 #
-# A warning rather than an error, and only below iOS 16: a project that has
-# raised its floor above the overlay is entitled to use it, and this check has
-# no business failing someone else's build for a choice that is theirs.
+# Enforced as an error below iOS 16: once the floor reaches iOS 16+, the overlay
+# ships on every supported OS and this check no longer applies.
 if (( minimum_ios_major < 16 )); then
     overlay_hits="$(search 'XPC_TYPE_[A-Z]|XPC_ARRAY_APPEND|XPC_ERROR_[A-Z]' \
         "$root/Fila" \
@@ -207,7 +245,7 @@ if (( minimum_ios_major < 16 )); then
         "$root/FilaArchive" \
         "$root/Packages/FilaKit/Sources")"
     if [[ -n "$overlay_hits" ]]; then
-        echo "warning: XPC constants named in Swift link libswiftXPC.dylib, which iOS ${minimum_ios} does not have; use FilaXPC:" >&2
+        error "XPC constants named in Swift link libswiftXPC.dylib, which iOS ${minimum_ios} does not have; use FilaXPC:"
         echo "$overlay_hits" >&2
     fi
 fi
