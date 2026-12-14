@@ -50,9 +50,8 @@ let package = Package(
         // must never take either: SnapKit and Then are layout and view setup.
         .package(url: "https://github.com/SnapKit/SnapKit.git", from: "6.0.0"),
         .package(url: "https://github.com/devxoul/Then.git", from: "3.0.0"),
-        // The SMB2 client, vendored at a pinned revision with the additions
-        // and hardening Packages/SMBClient/FILA-VENDOR.md lists. Linked by
-        // FilaSMB alone, which is app-side in both compositions.
+        // The vendored SMB2 client (includes paging and malformed-reply hardening).
+        // Linked by FilaSMB alone, which is app-side in both compositions.
         .package(path: "../SMBClient"),
     ],
     targets: [

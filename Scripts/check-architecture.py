@@ -923,6 +923,34 @@ def check_process_spawning(root: Path) -> list[str]:
     return errors
 
 
+ALERT_GLOBAL_CONFIG_ALLOWLIST = frozenset({
+    "Fila/Application/AppDelegate.swift",
+    "Fila/Interface/Feedback/PermanentDeleteConfirmation.swift",
+})
+
+
+def check_alert_global_config(root: Path) -> list[str]:
+    """Forbid mutating global AlertControllerConfiguration outside app startup / PermanentDeleteConfirmation."""
+    errors: list[str] = []
+    assign_re = re.compile(r"\bAlertControllerConfiguration\.[A-Za-z_]\w*\s*=(?!=)")
+    for rel_root in SHIPPED_SOURCE_ROOTS:
+        base = root / rel_root
+        if not base.is_dir():
+            continue
+        for swift_file in sorted(base.rglob("*.swift")):
+            rel = swift_file.relative_to(root).as_posix()
+            if rel in ALERT_GLOBAL_CONFIG_ALLOWLIST:
+                continue
+            cleaned = strip_comments(swift_file.read_text(encoding="utf-8", errors="replace"), blank_strings=True)
+            for m in assign_re.finditer(cleaned):
+                line = cleaned.count("\n", 0, m.start()) + 1
+                errors.append(
+                    f"{rel}:{line}: mutating global AlertControllerConfiguration is forbidden here; "
+                    f"use PermanentDeleteConfirmation.present for destructive alerts"
+                )
+    return errors
+
+
 ALL_CHECKS = (
     ("daemon-budget", check_daemon_budget),
     ("backend-modules", check_backend_modules),
@@ -937,6 +965,7 @@ ALL_CHECKS = (
     ("localization-catalogues", check_localization_catalogues),
     ("macho-adapter", check_macho_adapter),
     ("process-spawning", check_process_spawning),
+    ("alert-global-config", check_alert_global_config),
 )
 
 

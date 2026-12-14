@@ -414,6 +414,32 @@ class ArchitectureChecksTests(unittest.TestCase):
         errors = checker.check_process_spawning(self.root)
         self.assertEqual(len(errors), 5, errors)
 
+    def test_alert_global_config_pass_and_fail(self):
+        write_text(
+            self.root,
+            "Fila/Application/AppDelegate.swift",
+            "AlertControllerConfiguration.accentColor = .systemBlue\n",
+        )
+        write_text(
+            self.root,
+            "Fila/Interface/Feedback/PermanentDeleteConfirmation.swift",
+            "AlertControllerConfiguration.accentColor = .systemRed\n",
+        )
+        write_text(
+            self.root,
+            "Fila/Interface/Settings/SettingsViewController.swift",
+            "let c = AlertControllerConfiguration.accentColor\nlet eq = AlertControllerConfiguration.accentColor == .systemRed\n",
+        )
+        self.assertEqual(checker.check_alert_global_config(self.root), [])
+
+        write_text(
+            self.root,
+            "Fila/Interface/Settings/SettingsViewController.swift",
+            "AlertControllerConfiguration.accentColor = .systemRed\n",
+        )
+        errors = checker.check_alert_global_config(self.root)
+        self.assertEqual(len(errors), 1, errors)
+
 
 if __name__ == "__main__":
     unittest.main()
