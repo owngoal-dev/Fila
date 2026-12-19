@@ -457,27 +457,36 @@ extension SidebarViewController: UICollectionViewDelegate {
         guard case let .favorite(path) = dataSource.itemIdentifier(for: indexPath) else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
-            var actions: [UIMenuElement] = [
+            let fallback = recentItems[path]?.name ?? (path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent)
+            let displayName = session.favoriteName(for: path) ?? fallback
+            let open = [
+                UIAction(title: String(localized: "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                    self?.shell?.openInNewTab(path)
+                },
+            ]
+            var editing: [UIMenuElement] = [
                 UIAction(title: String(localized: "Rename…"), image: UIImage(systemName: "pencil")) { [weak self] _ in
                     self?.promptRenameFavorite(path)
                 },
             ]
             if session.favoriteName(for: path) != nil {
-                actions.append(UIAction(
+                editing.append(UIAction(
                     title: String(localized: "Reset Name"),
                     image: UIImage(systemName: "arrow.uturn.backward"),
                 ) { [session] _ in
                     session.setFavoriteName(nil, for: path)
                 })
             }
-            actions.append(UIAction(
-                title: String(localized: "Remove from Favorites"),
-                image: UIImage(systemName: "star.slash"),
-                attributes: .destructive,
-            ) { [session] _ in
-                session.toggleFavorite(path)
-            })
-            return UIMenu(children: actions)
+            let destructive: [UIMenuElement] = [
+                UIAction(
+                    title: String(localized: "Remove from Favorites"),
+                    image: UIImage(systemName: "star.slash"),
+                    attributes: .destructive,
+                ) { [session] _ in
+                    session.toggleFavorite(path)
+                },
+            ]
+            return UIMenu(title: displayName, children: FilaMenu.groups(open, editing, destructive))
         }
     }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {

@@ -215,11 +215,12 @@ final class ArchiveBrowserViewController: TabContentViewController {
             container.childMenuElements = [select, extract, extractTo]
             container.refreshBarItems()
         } else {
-            menuItem.menu = UIMenu(
-                children: FilaMenu.groups([select, extract, extractTo])
-                    + (fileActionsOwner?.fileMenuElements(presenting: self) ?? [])
-                    + [settingsMenuElement],
-            )
+            let elements = fileActionsOwner?.fileMenuElements(
+                presenting: self,
+                additional: [select, extract, extractTo],
+                trailing: [settingsMenuElement],
+            ) ?? FilaMenu.groups([select, extract, extractTo], [settingsMenuElement])
+            menuItem.menu = UIMenu(children: elements)
             trailingNavigationItems = [menuItem]
         }
     }

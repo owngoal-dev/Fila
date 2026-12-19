@@ -180,7 +180,11 @@ final class ViewerContainerViewController: TabContentViewController {
             },
         )
         menuItem.menu = UIMenu(
-            children: fileMenuElements(presenting: self, additional: childMenuElements + [openAs]) + [settingsMenuElement],
+            children: fileMenuElements(
+                presenting: self,
+                additional: childMenuElements + [openAs],
+                trailing: [settingsMenuElement],
+            ),
         )
     }
 
@@ -199,7 +203,11 @@ final class ViewerContainerViewController: TabContentViewController {
         menuItem.isEnabled = details != nil
     }
 
-    func fileMenuElements(presenting presenter: UIViewController, additional: [UIMenuElement] = []) -> [UIMenuElement] {
+    func fileMenuElements(
+        presenting presenter: UIViewController,
+        additional: [UIMenuElement] = [],
+        trailing: [UIMenuElement] = [],
+    ) -> [UIMenuElement] {
         let directory = URL(fileURLWithPath: details.path).deletingLastPathComponent().path
         let actions = FileActions(presenter: presenter, directory: directory) { [weak self, weak presenter] in
             guard let self, let presenter, let navigation = navigationController,
@@ -211,7 +219,7 @@ final class ViewerContainerViewController: TabContentViewController {
             for: details.path,
             node: details.node,
             additional: additional,
-            groupsFileOperations: true,
+            trailing: trailing,
             offersExtraction: detectedFormat != .archive,
             confirm: { [weak self, weak presenter] action in
                 guard let self, menuItem.isEnabled else { return }
@@ -321,6 +329,7 @@ final class ViewerFailureViewController: TabContentViewController {
 extension UIBarButtonItem {
     static func viewerMenu() -> UIBarButtonItem {
         let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu())
+        item.title = String(localized: "More")
         item.accessibilityLabel = String(localized: "More")
         return item
     }
