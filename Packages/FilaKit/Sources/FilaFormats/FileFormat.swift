@@ -17,9 +17,16 @@ public enum FileFormat: Sendable, Hashable, CaseIterable {
 
     public static func documentMIMEType(name: String) -> String? { documentTypes[extensionOf(name)]?.mimeType }
     public static func detect(name: String) -> FileFormat? { extensionMatch(name) }
+
+    public static func isCoreAudio(head: Data, name: String) -> Bool {
+        extensionOf(name) == "caf" || head.starts(with: cafHeaderSignature)
+    }
 }
 
+private let cafHeaderSignature: [UInt8] = [0x63, 0x61, 0x66, 0x66, 0x00, 0x01, 0x00, 0x00] // caff v1
+
 private let prefixSignatures: [([UInt8], FileFormat)] = [
+    (cafHeaderSignature, .audio), // CAF container
     ([0x62, 0x70, 0x6C, 0x69, 0x73, 0x74], .propertyList), // bplist
     ([0x53, 0x51, 0x4C, 0x69, 0x74, 0x65, 0x20, 0x66], .sqlite), // SQLite f
     ([0x25, 0x50, 0x44, 0x46], .pdf), // %PDF
