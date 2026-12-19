@@ -441,6 +441,7 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
             showsHidden: session.showsHidden,
             sortKey: session.sortKey,
             ascending: session.sortAscending,
+            foldersFirst: session.foldersFirst,
             excluded: removingNames.union(removedNames.keys),
             revealed: revealedNames,
         )

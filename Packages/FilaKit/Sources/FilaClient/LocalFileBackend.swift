@@ -113,6 +113,22 @@ public class LocalFileBackend: FileBackend {
     public var favorites: [ServicePath] { preferences.files.favorites ?? defaultFavorites }
     public func isFavorite(_ path: ServicePath) -> Bool { favorites.contains(path) }
 
+    public func favoriteName(for path: ServicePath) -> String? {
+        preferences.files.favoriteNames[path]
+    }
+
+    public func setFavoriteName(_ name: String?, for path: ServicePath) throws {
+        guard isFavorite(path) else { return }
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        try update { next in
+            if let trimmed, !trimmed.isEmpty {
+                next.files.favoriteNames[path] = trimmed
+            } else {
+                next.files.favoriteNames.removeValue(forKey: path)
+            }
+        }
+    }
+
     public func setFavorite(_ path: ServicePath, included: Bool) throws {
         var list = favorites
         if included {
@@ -122,7 +138,10 @@ public class LocalFileBackend: FileBackend {
             guard list.contains(path) else { return }
             list.removeAll { $0 == path }
         }
-        try update { $0.files.favorites = list }
+        try update {
+            $0.files.favorites = list
+            if !included { $0.files.favoriteNames.removeValue(forKey: path) }
+        }
     }
 
     private func followInstallRoot(_ installRoot: String) {
@@ -138,6 +157,14 @@ public class LocalFileBackend: FileBackend {
                 next.files.favorites = saved
                     .map { Self.favorite($0, movedFrom: oldRoot, to: newRoot) }
                     .filter { seen.insert($0).inserted }
+                if !next.files.favoriteNames.isEmpty {
+                    var renamed: [ServicePath: String] = [:]
+                    for (path, name) in next.files.favoriteNames.sorted(by: { $0.key.description < $1.key.description }) {
+                        let moved = Self.favorite(path, movedFrom: oldRoot, to: newRoot)
+                        if renamed[moved] == nil { renamed[moved] = name }
+                    }
+                    next.files.favoriteNames = renamed
+                }
             }
         } catch {
             FilaLog.error("favourites not moved to the new install root: \(error)")
@@ -197,6 +224,7 @@ public class LocalFileBackend: FileBackend {
 
     public var sortKey: FileSortKey { preferences.files.sortKey }
     public var sortAscending: Bool { preferences.files.sortAscending }
+    public var foldersFirst: Bool { preferences.files.foldersFirst }
     public var showsHidden: Bool { preferences.files.showsHidden }
 
     public func setSort(key: FileSortKey, ascending: Bool) throws {
@@ -204,6 +232,10 @@ public class LocalFileBackend: FileBackend {
             $0.files.sortKey = key
             $0.files.sortAscending = ascending
         }
+    }
+
+    public func setFoldersFirst(_ foldersFirst: Bool) throws {
+        try update(publishes: false) { $0.files.foldersFirst = foldersFirst }
     }
 
     public func setShowsHidden(_ shows: Bool) throws {

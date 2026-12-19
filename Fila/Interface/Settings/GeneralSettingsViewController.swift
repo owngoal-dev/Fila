@@ -7,7 +7,7 @@ import UIKit
 
 final class GeneralSettingsViewController: UITableViewController {
     private enum Section: Int, CaseIterable { case browsing, fileOperations, scripts, presets }
-    private enum BrowsingRow: Int, CaseIterable { case launchLocation, showsHidden, recordsRecents }
+    private enum BrowsingRow: Int, CaseIterable { case launchLocation, foldersFirst, showsHidden, recordsRecents }
 
     private let preferences = AppPreferences.shared
     private let session = FileSession.shared
@@ -114,6 +114,10 @@ final class GeneralSettingsViewController: UITableViewController {
             title = String(localized: "Find Script Interpreters")
             enabled = preferences.redirectsScriptInterpreters
             update = { [preferences] in preferences.redirectsScriptInterpreters = $0 }
+        case .browsing where BrowsingRow(rawValue: indexPath.row) == .foldersFirst:
+            title = String(localized: "Keep Folders on Top")
+            enabled = session.foldersFirst
+            update = { [session] in session.setFoldersFirst($0) }
         case .browsing where BrowsingRow(rawValue: indexPath.row) == .recordsRecents:
             title = String(localized: "Remember Recents")
             enabled = preferences.recordsRecents
@@ -171,7 +175,9 @@ final class GeneralSettingsViewController: UITableViewController {
         case .root: String(localized: "Root")
         case .home: String(localized: "Home")
         case .lastVisited: String(localized: "Last Visited")
-        case let .folder(path): path == "/" ? "/" : (path as NSString).lastPathComponent
+        case let .folder(path):
+            if let custom = FileSession.shared.favoriteName(for: path) { return custom }
+            return path == "/" ? "/" : (path as NSString).lastPathComponent
         }
     }
 

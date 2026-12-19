@@ -178,6 +178,13 @@ final class BrowserTabStore {
     }
 
     private func load() -> State {
+        if AppPreferences.shared.launchLocation != .lastVisited {
+            let tab = BrowserTab(path: AppPreferences.shared.launchDirectory)
+            let state = State(tabs: [tab], currentID: tab.id)
+            self.state = state
+            save(notify: false)
+            return state
+        }
         var stored = Self.read(Key.of(Key.tabs, sessionIdentifier), current: Key.of(Key.current, sessionIdentifier), from: defaults)
         var adoption: Adoption?
         if stored == nil, Date().timeIntervalSince(Self.launchedAt) < Self.restorationWindow {

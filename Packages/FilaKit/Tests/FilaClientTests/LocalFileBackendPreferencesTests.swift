@@ -262,4 +262,59 @@ struct LocalFileBackendPreferencesTests {
         try backend.setPreset(.inbox, enabled: false)
         #expect(backend.sidebar().places.map(\.id) == [LocalFileBackend.placeID(.trash), LocalFileBackend.placeID(.root)])
     }
+
+    @Test
+    func `Favorite custom names persist, clear when blank or removed, and follow an install root relocation`() throws {
+        let storage = MemoryStorage<LocalFilePreferences>(), backend = full(storage)
+        let docs = try ServicePath("var/mobile/Documents")
+        let custom = try ServicePath("var/containers/jb-old/usr/bin")
+        try backend.setFavorite(custom, included: true)
+        try backend.setFavoriteName("  My Docs  ", for: docs)
+        try backend.setFavoriteName("Tools", for: custom)
+        #expect(backend.favoriteName(for: docs) == "My Docs")
+        #expect(backend.favoriteName(for: custom) == "Tools")
+
+        // Blank name clears custom title without removing favorite.
+        try backend.setFavoriteName("   ", for: docs)
+        #expect(backend.favoriteName(for: docs) == nil && backend.isFavorite(docs))
+
+        // Removing favorite also removes its custom name.
+        try backend.setFavoriteName("Temporary", for: docs)
+        try backend.setFavorite(docs, included: false)
+        #expect(backend.favoriteName(for: docs) == nil)
+
+        // Setting a name on a non-favorite path is a no-op.
+        try backend.setFavoriteName("Ignored", for: docs)
+        #expect(backend.favoriteName(for: docs) == nil)
+
+        // Relocating install root migrates favoriteNames keys alongside favorites.
+        let old = "/private/var/containers/jb-old", new = "/private/var/containers/jb-new"
+        let relocatedStorage = try MemoryStorage(LocalFilePreferences(
+            files: FileBackendPreferences(
+                favorites: [ServicePath("var/containers/jb-old/usr/bin")],
+                favoriteNames: [ServicePath("var/containers/jb-old/usr/bin"): "Tools"],
+            ),
+            favoritesInstallRoot: old,
+        ))
+        let relocated = full(relocatedStorage)
+        relocated.handshakeLanded(LocalHello(protocolVersion: 1, backend: .daemon(installRoot: new)))
+        let moved = try ServicePath("var/containers/jb-new/usr/bin")
+        #expect(relocated.favorites == [moved])
+        #expect(relocated.favoriteName(for: moved) == "Tools")
+    }
+
+    @Test
+    func `Folders-first preference defaults to true, persists, and decodes legacy JSON safely`() throws {
+        let storage = MemoryStorage<LocalFilePreferences>(), backend = full(storage)
+        #expect(backend.foldersFirst)
+        try backend.setFoldersFirst(false)
+        #expect(!backend.foldersFirst)
+        #expect(!full(storage).foldersFirst)
+
+        let legacyJSON = Data("""
+        {"recents":[],"sortKey":"name","sortAscending":true,"showsHidden":false,"layout":"list","folderLayouts":[]}
+        """.utf8)
+        let decoded = try JSONDecoder().decode(FileBackendPreferences.self, from: legacyJSON)
+        #expect(decoded.foldersFirst && decoded.favoriteNames.isEmpty)
+    }
 }

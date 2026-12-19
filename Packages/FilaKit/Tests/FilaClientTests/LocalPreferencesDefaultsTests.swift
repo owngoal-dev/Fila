@@ -95,4 +95,24 @@ struct LocalPreferencesDefaultsTests {
             #expect(defaults.array(forKey: "hiddenPresets") as? [Int] == [7])
         }
     }
+
+    @Test
+    func `Favorite names and folders-first round-trip and clean up when cleared`() throws {
+        try withDefaults { defaults in
+            defaults.set(["/var/mobile/Documents": " Docs ", "/etc": "   ", "/var/mobile/Documents/": "Dup"], forKey: "favoriteNames")
+            defaults.set(false, forKey: "foldersFirst")
+            let storage = LocalPreferencesDefaults(defaults: defaults)
+            var loaded = try #require(try storage.load())
+            #expect(try loaded.files.favoriteNames == [ServicePath("var/mobile/Documents"): "Docs"])
+            #expect(!loaded.files.foldersFirst)
+
+            loaded.files.favoriteNames = [:]
+            loaded.files.foldersFirst = true
+            try storage.save(loaded)
+            #expect(defaults.object(forKey: "favoriteNames") == nil)
+            #expect(defaults.object(forKey: "foldersFirst") as? Bool == true)
+            let reloaded = try #require(try storage.load())
+            #expect(reloaded.files.favoriteNames.isEmpty && reloaded.files.foldersFirst)
+        }
+    }
 }
