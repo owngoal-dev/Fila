@@ -176,8 +176,7 @@ final class GeneralSettingsViewController: UITableViewController {
         case .home: String(localized: "Home")
         case .lastVisited: String(localized: "Last Visited")
         case let .folder(path):
-            if let custom = FileSession.shared.favoriteName(for: path) { return custom }
-            return path == "/" ? "/" : (path as NSString).lastPathComponent
+            FileSession.shared.favoriteName(for: path) ?? (path == "/" ? "/" : (path as NSString).lastPathComponent)
         }
     }
 
