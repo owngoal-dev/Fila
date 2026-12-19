@@ -32,11 +32,11 @@ final class ImageViewerViewController: TabContentViewController {
         if gallery != nil {
             pages.dataSource = self
             pages.delegate = self
-            embedViewerChild(pages, safeAreaVertical: true)
+            embedViewerChild(pages, safeArea: true)
             current.loadViewIfNeeded()
             pages.setViewControllers([current], direction: .forward, animated: false)
         } else {
-            embedViewerChild(current, safeAreaVertical: true)
+            embedViewerChild(current, safeArea: true)
             current.loadViewIfNeeded()
         }
 

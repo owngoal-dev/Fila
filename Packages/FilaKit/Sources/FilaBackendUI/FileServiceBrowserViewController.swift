@@ -17,8 +17,12 @@
 
         private let cell = UICollectionView.CellRegistration<BackendRowCell, FileEntry> { cell, _, entry in
             let icon = BackendScreens.shell?.fileIcon(named: entry.name, isDirectory: entry.entersDirectory)
-            cell.configure(name: entry.name, detail: FileServiceBrowserViewController.detail(for: entry), image: icon)
-            cell.accessories = entry.entersDirectory ? [.disclosureIndicator()] : []
+            cell.configure(
+                name: entry.name,
+                detail: FileServiceBrowserViewController.detail(for: entry),
+                image: icon,
+                showsDisclosure: entry.entersDirectory,
+            )
             cell.contentView.alpha = entry.isHidden ? 0.55 : 1
         }
 

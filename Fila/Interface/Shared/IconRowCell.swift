@@ -18,6 +18,10 @@ final class IconRowCell: UICollectionViewListCell {
     private let sizeLabel = UILabel()
     private let textStack = UIStackView()
     private let rowStack = UIStackView()
+    private var leadingInset: Constraint?
+    private var trailingInset: Constraint?
+    private var hasLeadingWhenEditing = false
+    private var hasTrailingWhenNotEditing = true
     private var stacksSize = false
     private var iconToken = UUID()
     private var thumbnailTask: Task<Void, Never>?
@@ -107,12 +111,19 @@ final class IconRowCell: UICollectionViewListCell {
             $0.trailing.bottom.equalTo(iconView)
         }
         rowStack.snp.makeConstraints {
-            $0.leading.trailing.equalTo(contentView.layoutMarginsGuide)
+            leadingInset = $0.leading.equalTo(contentView.safeAreaLayoutGuide).offset(FilaUI.Spacing.large).constraint
+            trailingInset = $0.trailing.equalTo(contentView.safeAreaLayoutGuide).offset(-FilaUI.Spacing.small).constraint
             $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.small)
         }
         separatorLayoutGuide.snp.makeConstraints { $0.leading.equalTo(nameLabel) }
         isAccessibilityElement = true
         accessibilityTraits = .button
+    }
+
+    override func updateConfiguration(using state: UICellConfigurationState) {
+        super.updateConfiguration(using: state)
+        leadingInset?.update(offset: listContentHorizontalInset(adjacentToAccessory: state.isEditing && hasLeadingWhenEditing))
+        trailingInset?.update(offset: -listContentHorizontalInset(adjacentToAccessory: !state.isEditing && hasTrailingWhenNotEditing))
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -137,6 +148,7 @@ final class IconRowCell: UICollectionViewListCell {
         nameColor: UIColor = .label,
         tintColor: UIColor = .secondaryLabel,
         highlight: String? = nil,
+        showsDisclosure: Bool = true,
     ) {
         nameLabel.textColor = nameColor
         let visibleName = FilePresentation.visibleName(name)
@@ -159,7 +171,10 @@ final class IconRowCell: UICollectionViewListCell {
         for badge in [linkBadge, appBadge, favoriteBadge, readOnlyBadge] { badge.isHidden = true }
         thumbnailTask?.cancel()
         iconToken = UUID()
-        accessories = [.disclosureIndicator()]
+        accessories = showsDisclosure ? [.disclosureIndicator()] : []
+        hasLeadingWhenEditing = false
+        hasTrailingWhenNotEditing = showsDisclosure
+        setNeedsUpdateConfiguration()
         accessibilityCustomActions = nil
         accessibilityLabel = [name, detail].compactMap(\.self).joined(separator: ", ")
     }
@@ -178,6 +193,8 @@ final class IconRowCell: UICollectionViewListCell {
             placement: .trailing(displayed: .whenNotEditing, at: { _ in 0 }),
             reservedLayoutWidth: .custom(FilaUI.minimumTapTarget),
         )), at: 1)
+        hasTrailingWhenNotEditing = true
+        setNeedsUpdateConfiguration()
         accessibilityCustomActions = [UIAccessibilityCustomAction(name: title) { _ in action(); return true }]
     }
 
@@ -237,6 +254,9 @@ final class IconRowCell: UICollectionViewListCell {
         iconView.alpha = node.isHidden ? 0.6 : 1
         accessories = [.multiselect(displayed: .whenEditing)]
             + (node.isNavigable ? [.disclosureIndicator(displayed: .whenNotEditing)] : [])
+        hasLeadingWhenEditing = true
+        hasTrailingWhenNotEditing = node.isNavigable
+        setNeedsUpdateConfiguration()
         accessibilityLabel = [
             name,
             node.kind == .symbolicLink ? String(localized: "Symbolic Link") : nil,

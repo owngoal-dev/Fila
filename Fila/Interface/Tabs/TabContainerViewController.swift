@@ -160,7 +160,7 @@ final class TabContainerViewController: UIViewController {
             $0.textColor = .secondaryLabel
         }
         waiting.view.addSubview(label)
-        label.snp.makeConstraints { $0.center.equalToSuperview() }
+        label.snp.makeConstraints { $0.center.equalTo(waiting.view.safeAreaLayoutGuide) }
         display(UINavigationController(rootViewController: waiting))
     }
 

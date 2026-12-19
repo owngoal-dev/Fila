@@ -7,6 +7,8 @@
         public let iconView = UIImageView()
         private let nameLabel = UILabel()
         private let detailLabel = UILabel()
+        private var leadingInset: Constraint?
+        private var trailingInset: Constraint?
         private var artworkToken = UUID()
 
         override public init(frame: CGRect) {
@@ -55,7 +57,8 @@
             contentView.addSubview(row)
             iconView.snp.makeConstraints { $0.size.equalTo(FilaUI.IconSize.file) }
             row.snp.makeConstraints {
-                $0.leading.trailing.equalTo(contentView.layoutMarginsGuide)
+                leadingInset = $0.leading.equalTo(contentView.safeAreaLayoutGuide).offset(FilaUI.Spacing.large).constraint
+                trailingInset = $0.trailing.equalTo(contentView.safeAreaLayoutGuide).offset(-FilaUI.Spacing.small).constraint
                 $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.small)
             }
             separatorLayoutGuide.snp.makeConstraints { $0.leading.equalTo(nameLabel) }
@@ -63,7 +66,13 @@
             accessibilityTraits = .button
         }
 
-        public func configure(name: String, detail: String?, image: UIImage?) {
+        override public func updateConfiguration(using state: UICellConfigurationState) {
+            super.updateConfiguration(using: state)
+            leadingInset?.update(offset: listContentHorizontalInset())
+            trailingInset?.update(offset: -listContentHorizontalInset(adjacentToAccessory: !accessories.isEmpty))
+        }
+
+        public func configure(name: String, detail: String?, image: UIImage?, showsDisclosure: Bool = true) {
             nameLabel.text = name
             detailLabel.text = detail
             detailLabel.isHidden = detail?.isEmpty != false
@@ -72,7 +81,8 @@
             iconView.clipsToBounds = false
             iconView.layer.cornerRadius = 0
             artworkToken = UUID()
-            accessories = [.disclosureIndicator()]
+            accessories = showsDisclosure ? [.disclosureIndicator()] : []
+            setNeedsUpdateConfiguration()
             accessibilityLabel = [name, detail].compactMap(\.self).joined(separator: ", ")
         }
 

@@ -41,6 +41,26 @@
         public static var textContainerInset: UIEdgeInsets {
             UIEdgeInsets(top: Spacing.large, left: Spacing.medium, bottom: Spacing.large, right: Spacing.medium)
         }
+
+        @MainActor
+        public static func horizontalListMargin(for traitCollection: UITraitCollection, containerWidth: CGFloat) -> CGFloat {
+            traitCollection.horizontalSizeClass == .regular || containerWidth >= 414 ? 20 : Spacing.large
+        }
+    }
+
+    public extension UICollectionViewListCell {
+        /// Horizontal inset inside `contentView.safeAreaLayoutGuide` for custom list cells.
+        /// Keeps content aligned with the navigation title when iOS 27 / iPhone Duo collapses
+        /// `contentView.layoutMargins` on `.plain` lists beside a split sidebar or vertical bar.
+        func listContentHorizontalInset(adjacentToAccessory: Bool = false) -> CGFloat {
+            if adjacentToAccessory { return FilaUI.Spacing.small }
+            let defaultLeading = defaultContentConfiguration().directionalLayoutMargins.leading
+            let minimum = FilaUI.horizontalListMargin(
+                for: traitCollection,
+                containerWidth: window?.bounds.width ?? bounds.width,
+            )
+            return max(defaultLeading, minimum)
+        }
     }
 
     extension UIListContentConfiguration: @retroactive Then {}

@@ -248,11 +248,15 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
                     count: columns,
                 )
                 group.interItemSpacing = .fixed(FilaUI.Spacing.small)
+                let side = FilaUI.horizontalListMargin(
+                    for: environment.traitCollection,
+                    containerWidth: environment.container.effectiveContentSize.width,
+                )
                 return NSCollectionLayoutSection(group: group).then {
                     $0.interGroupSpacing = FilaUI.Spacing.small
                     $0.contentInsets = .init(
-                        top: FilaUI.Spacing.small, leading: FilaUI.Spacing.medium,
-                        bottom: FilaUI.Spacing.small, trailing: FilaUI.Spacing.medium,
+                        top: FilaUI.Spacing.small, leading: side,
+                        bottom: FilaUI.Spacing.small, trailing: side,
                     )
                     $0.boundarySupplementaryItems = [Self.footerItem()]
                 }

@@ -14,6 +14,8 @@ final class TransferCell: UICollectionViewListCell {
     private let progressView = UIProgressView(progressViewStyle: .default)
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let progressStack = UIStackView()
+    private var leadingInset: Constraint?
+    private var trailingInset: Constraint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -67,19 +69,26 @@ final class TransferCell: UICollectionViewListCell {
         contentView.addSubview(symbolView)
         contentView.addSubview(text)
         symbolView.snp.makeConstraints {
-            $0.leading.equalTo(contentView.layoutMarginsGuide)
+            leadingInset = $0.leading.equalTo(contentView.safeAreaLayoutGuide).offset(FilaUI.Spacing.large).constraint
             $0.top.equalTo(text)
             $0.size.equalTo(FilaUI.IconSize.file)
         }
         text.snp.makeConstraints {
             $0.leading.equalTo(symbolView.snp.trailing).offset(FilaUI.Spacing.medium)
-            $0.trailing.equalTo(contentView.layoutMarginsGuide)
+            trailingInset = $0.trailing.equalTo(contentView.safeAreaLayoutGuide).offset(-FilaUI.Spacing.large).constraint
             $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.medium)
         }
         separatorLayoutGuide.snp.makeConstraints { $0.leading.equalTo(text) }
         spinner.setContentHuggingPriority(.required, for: .horizontal)
         spinner.isAccessibilityElement = false
         progressView.isAccessibilityElement = false
+    }
+
+    override func updateConfiguration(using state: UICellConfigurationState) {
+        super.updateConfiguration(using: state)
+        let inset = listContentHorizontalInset()
+        leadingInset?.update(offset: inset)
+        trailingInset?.update(offset: -inset)
     }
 
     func configure(_ operation: OperationCenter.Operation) {

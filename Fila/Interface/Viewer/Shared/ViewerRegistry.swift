@@ -344,12 +344,11 @@ extension UIBarButtonItem {
 extension UIViewController {
     var viewerContainer: ViewerContainerViewController? { parent as? ViewerContainerViewController }
 
-    func embedViewerChild(_ controller: UIViewController, safeAreaVertical: Bool = false) {
+    func embedViewerChild(_ controller: UIViewController, safeArea: Bool = false) {
         addChild(controller)
         view.addSubview(controller.view)
         controller.view.snp.makeConstraints {
-            $0.leading.trailing.equalToSuperview()
-            if safeAreaVertical { $0.top.bottom.equalTo(view.safeAreaLayoutGuide) } else { $0.top.bottom.equalToSuperview() }
+            if safeArea { $0.edges.equalTo(view.safeAreaLayoutGuide) } else { $0.edges.equalToSuperview() }
         }
         controller.didMove(toParent: self)
     }
