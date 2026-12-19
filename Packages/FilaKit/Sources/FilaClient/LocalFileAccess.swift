@@ -113,6 +113,7 @@ public protocol LocalFileAccess: AnyObject, Sendable {
     func extendedAttribute(_ name: String, at path: String) async throws -> Data
     func startJob(_ job: JobRequest) async throws -> UInt64
     func cancelJob(_ identifier: UInt64) async throws
+    func listJobs() async throws -> [JobSnapshot]
     func fetchLog(since sequence: UInt64, level: FilaLog.Level) async throws -> (records: [FilaLog.Record], dropped: UInt64)
     func invalidate()
 }

@@ -15,6 +15,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         AlertControllerConfiguration.accentColor = UIColor(named: "AccentColor") ?? .systemBlue
         AlertControllerConfiguration.alertImage = UIImage(named: "AppIconMark")
         BackendScreens.shell = AppBackendShell()
+        TaskNotifications.shared.configure()
         let info = Bundle.main.infoDictionary
         FilaLog.info(
             "Fila \(info?["CFBundleShortVersionString"] as? String ?? "?")"
@@ -51,6 +52,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationWillEnterForeground(_: UIApplication) {
         BackendComposition.fileBackends.forEach { $0.setObservationPaused(false) }
+        FileSession.shared.operations.reconcileDaemonJobs()
     }
 
     func applicationWillTerminate(_: UIApplication) {

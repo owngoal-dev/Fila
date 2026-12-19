@@ -11,7 +11,14 @@ public final class LocalFileService: LocalFileAccess, @unchecked Sendable {
     private let queue = DispatchQueue(label: "wiki.qaq.fila.local", qos: .userInitiated)
     private let jobQueue = DispatchQueue(label: "wiki.qaq.fila.local.jobs", qos: .utility)
     private let searchQueue = DispatchQueue(label: "wiki.qaq.fila.local.search", qos: .userInitiated)
-    private var jobs: [UInt64: any RunningJob] = [:]
+    private struct ActiveJob {
+        let taskID: UUID
+        let request: JobRequest
+        let work: any RunningJob
+        var progress: JobProgress?
+    }
+
+    private var jobs: [UInt64: ActiveJob] = [:]
     private var nextJobIdentifier: UInt64 = 1
     private let streams: FileEventStreams
     private let ownsStreams: Bool
@@ -122,7 +129,8 @@ public final class LocalFileService: LocalFileAccess, @unchecked Sendable {
             let work: any RunningJob = job.kind.isArchive
                 ? ArchiveJob(request: job, operations: self.operations)
                 : FileJob(request: job, operations: self.operations)
-            self.jobs[identifier] = work
+            let taskID = job.taskID ?? UUID()
+            self.jobs[identifier] = ActiveJob(taskID: taskID, request: job, work: work, progress: nil)
             FilaLog.info(
                 "job \(identifier) \(job.kind) \(job.sources.count) source(s)"
                     + " → \(job.destination ?? "-")"
@@ -132,6 +140,7 @@ public final class LocalFileService: LocalFileAccess, @unchecked Sendable {
             let lane = job.kind == .search ? self.searchQueue : self.jobQueue
             lane.async {
                 let outcome = work.run { progress in
+                    self.queue.async { self.jobs[identifier]?.progress = progress }
                     self.streams.yield(JobUpdate(identifier: identifier, event: .progress(progress)))
                 } matches: { batch in
                     self.streams.yield(SearchUpdate(identifier: identifier, batch: batch))
@@ -147,7 +156,23 @@ public final class LocalFileService: LocalFileAccess, @unchecked Sendable {
     }
 
     public func cancelJob(_ identifier: UInt64) async throws {
-        try await run("cancelJob \(identifier)") { self.jobs[identifier]?.cancel() }
+        try await run("cancelJob \(identifier)") { self.jobs[identifier]?.work.cancel() }
+    }
+
+    public func listJobs() async throws -> [JobSnapshot] {
+        try await run("listJobs") {
+            self.jobs.compactMap { identifier, active in
+                guard active.request.kind.persistsAcrossDisconnect else { return nil }
+                return JobSnapshot(
+                    identifier: identifier,
+                    taskID: active.taskID,
+                    kind: active.request.kind,
+                    sources: active.request.sources,
+                    destination: active.request.destination,
+                    status: .running(active.progress),
+                )
+            }
+        }
     }
 
     public func fetchLog(since _: UInt64, level _: FilaLog.Level) async throws -> (records: [FilaLog.Record], dropped: UInt64) {

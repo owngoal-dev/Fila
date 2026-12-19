@@ -5,6 +5,9 @@ import Then
 import UIKit
 
 final class TransferCell: UICollectionViewListCell {
+    var onCancel: (() -> Void)?
+    var onUndo: (() -> Void)?
+
     private let symbolView = UIImageView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
@@ -14,6 +17,10 @@ final class TransferCell: UICollectionViewListCell {
     private let progressView = UIProgressView(progressViewStyle: .default)
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let progressStack = UIStackView()
+    private let actionButton = UIButton(type: .system)
+    private var actionKind: ActionKind = .none
+
+    private enum ActionKind { case none, cancel, undo }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -53,6 +60,27 @@ final class TransferCell: UICollectionViewListCell {
         for label in [titleLabel, subtitleLabel, detailLabel, amountLabel, percentageLabel] {
             label.adjustsFontForContentSizeCategory = true
         }
+        actionButton.do {
+            $0.configuration = UIButton.Configuration.gray().with {
+                $0.cornerStyle = .capsule
+                $0.buttonSize = .small
+                $0.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+            }
+            $0.setContentHuggingPriority(.required, for: .horizontal)
+            $0.setContentCompressionResistancePriority(.required, for: .horizontal)
+            $0.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                switch actionKind {
+                case .cancel: onCancel?()
+                case .undo: onUndo?()
+                case .none: break
+                }
+            }, for: .touchUpInside)
+            $0.isHidden = true
+        }
+        let header = UIStackView(arrangedSubviews: [titleLabel, actionButton]).then {
+            $0.axis = .horizontal; $0.alignment = .center; $0.spacing = FilaUI.Spacing.small
+        }
         let numbers = UIStackView(arrangedSubviews: [spinner, amountLabel, percentageLabel]).then {
             $0.axis = .horizontal; $0.alignment = .center; $0.spacing = FilaUI.Spacing.small
         }
@@ -60,7 +88,7 @@ final class TransferCell: UICollectionViewListCell {
             $0.axis = .vertical; $0.spacing = FilaUI.Spacing.small
             $0.addArrangedSubview(progressView); $0.addArrangedSubview(numbers)
         }
-        let text = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel, progressStack, detailLabel]).then {
+        let text = UIStackView(arrangedSubviews: [header, subtitleLabel, progressStack, detailLabel]).then {
             $0.axis = .vertical; $0.spacing = FilaUI.Spacing.compact
             $0.setCustomSpacing(FilaUI.Spacing.medium, after: subtitleLabel)
         }
@@ -115,12 +143,20 @@ final class TransferCell: UICollectionViewListCell {
             setDetail(String(localized: "Stopped when Fila closed. Check for incomplete files."), color: .systemOrange)
         }
 
-        titleLabel.superview?.isAccessibilityElement = true
-        titleLabel.superview?.accessibilityLabel = [
-            titleLabel.text, operation.subtitle, detailLabel.text,
-            operation.isRunning ? amountLabel.text : nil,
-            operation.isRunning ? percentageLabel.text : nil,
-        ].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+        if operation.isCancellable {
+            actionKind = .cancel
+            actionButton.configuration?.title = String(localized: "Cancel")
+            actionButton.configuration?.baseForegroundColor = .secondaryLabel
+            actionButton.isHidden = false
+        } else if let undo = operation.undo {
+            actionKind = .undo
+            actionButton.configuration?.title = undo.title
+            actionButton.configuration?.baseForegroundColor = tintColor
+            actionButton.isHidden = false
+        } else {
+            actionKind = .none
+            actionButton.isHidden = true
+        }
     }
 
     private func setDetail(_ text: String, color: UIColor) {
