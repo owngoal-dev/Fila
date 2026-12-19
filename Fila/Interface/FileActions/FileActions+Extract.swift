@@ -49,8 +49,7 @@ extension FileActions {
                         extract(archive, members: members, into: destination, password: password, keepingAlive: owner)
                     }
                 }
-                let cover = jobCover()
-                let identifier = try await center.startJob(
+                _ = try await center.startJob(
                     JobRequest(
                         kind: .extract,
                         sources: [archive],
@@ -63,18 +62,15 @@ extension FileActions {
                     feedback: .successOnly,
                 ) { [self] outcome in
                     Self.extracting.remove(extraction)
-                    cover.settle { [self] in
-                        switch outcome.code {
-                        case .success, .cancelled: break
-                        case .wrongPassword:
-                            promptArchivePassword { [self] password in
-                                extract(archive, members: members, into: destination, password: password, keepingAlive: owner)
-                            }
-                        default: report(outcome)
+                    switch outcome.code {
+                    case .success, .cancelled: break
+                    case .wrongPassword:
+                        promptArchivePassword { [self] password in
+                            extract(archive, members: members, into: destination, password: password, keepingAlive: owner)
                         }
+                    default: report(outcome)
                     }
                 }
-                cover.show(job: identifier, in: center)
             } catch {
                 Self.extracting.remove(extraction)
                 report(error)
@@ -83,18 +79,25 @@ extension FileActions {
     }
 
     func promptArchivePassword(_ handler: @escaping (String) -> Void) {
-        guard let presenter = activePresenter else { return }
-        let alert = AlertInputViewController(
-            title: String.LocalizationValue("Enter Password"),
-            message: String.LocalizationValue("This archive is encrypted. Enter its password to extract."),
-            placeholder: String.LocalizationValue("Password"),
-            text: "",
-            doneButtonText: String.LocalizationValue("Extract"),
-        ) { password in
-            if !password.isEmpty { handler(password) }
+        let presentPrompt: @MainActor (UIViewController) -> Void = { presenter in
+            let alert = AlertInputViewController(
+                title: String.LocalizationValue("Enter Password"),
+                message: String.LocalizationValue("This archive is encrypted. Enter its password to extract."),
+                placeholder: String.LocalizationValue("Password"),
+                text: "",
+                doneButtonText: String.LocalizationValue("Extract"),
+            ) { password in
+                if !password.isEmpty { handler(password) }
+            }
+            Self.concealEntry(in: alert)
+            presenter.present(alert, animated: true)
         }
-        Self.concealEntry(in: alert)
-        presenter.present(alert, animated: true)
+        if let presenter = activePresenter, presenter.viewIfLoaded?.window != nil,
+           presenter.presentedViewController == nil, presenter.transitionCoordinator == nil {
+            presentPrompt(presenter)
+        } else {
+            TopPresenter.whenReady(presentPrompt)
+        }
     }
 
     private static func concealEntry(in alert: UIViewController) {

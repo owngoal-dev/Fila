@@ -448,12 +448,12 @@ final class FileActions {
             do {
                 let destination = try await freePath(base: stem, extension: options.format.filenameExtension, in: directory)
                 let request = JobRequest(kind: .compress, sources: paths, destination: destination, archive: options)
-                try await jobCover().show(job: center.startJob(
+                _ = try await center.startJob(
                     request,
                     kind: .compress,
                     title: OperationCenter.Kind.compress.runningTitle,
                     subtitle: OperationCenter.describe(paths, destination: directory),
-                ), in: center)
+                )
             } catch { report(error) }
         }
     }

@@ -10,6 +10,13 @@ public enum FilaJobKind: UInt64, Sendable, Codable {
     case restore = 7
 
     public var isArchive: Bool { self == .compress || self == .extract }
+
+    public var persistsAcrossDisconnect: Bool {
+        switch self {
+        case .copy, .move, .compress, .extract: true
+        case .delete, .search, .restore: false
+        }
+    }
 }
 
 public struct JobRequest: Sendable, Hashable, Codable {
@@ -18,6 +25,7 @@ public struct JobRequest: Sendable, Hashable, Codable {
     public var destination: String?
     public var useTrash: Bool
     public var trashID: UUID?
+    public var taskID: UUID?
     public var overwrite: Bool
     public var overrideGuard: Bool
     public var query: SearchQuery?
@@ -29,6 +37,7 @@ public struct JobRequest: Sendable, Hashable, Codable {
         destination: String? = nil,
         useTrash: Bool = false,
         trashID: UUID? = nil,
+        taskID: UUID? = nil,
         overwrite: Bool = false,
         overrideGuard: Bool = false,
         query: SearchQuery? = nil,
@@ -39,10 +48,41 @@ public struct JobRequest: Sendable, Hashable, Codable {
         self.destination = destination
         self.useTrash = useTrash
         self.trashID = trashID
+        self.taskID = taskID
         self.overwrite = overwrite
         self.overrideGuard = overrideGuard
         self.query = query
         self.archive = archive
+    }
+}
+
+public enum JobStatus: Sendable, Hashable, Codable {
+    case running(JobProgress?)
+    case completed(FilaFailure, skipped: Int64)
+}
+
+public struct JobSnapshot: Sendable, Hashable, Codable {
+    public var identifier: UInt64
+    public var taskID: UUID
+    public var kind: FilaJobKind
+    public var sources: [String]
+    public var destination: String?
+    public var status: JobStatus
+
+    public init(
+        identifier: UInt64,
+        taskID: UUID,
+        kind: FilaJobKind,
+        sources: [String],
+        destination: String? = nil,
+        status: JobStatus,
+    ) {
+        self.identifier = identifier
+        self.taskID = taskID
+        self.kind = kind
+        self.sources = sources
+        self.destination = destination
+        self.status = status
     }
 }
 

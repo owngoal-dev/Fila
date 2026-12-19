@@ -39,6 +39,7 @@ public enum FilaOperation: UInt64, Sendable, CaseIterable {
     case mountPoints = 19
     case closeDirectory = 20
     case removeNode = 21
+    case listJobs = 22
 }
 
 public extension FilaOperation {
@@ -65,6 +66,7 @@ public extension FilaOperation {
         case .closeTerminal: "closeTerminal"
         case .mountPoints: "mountPoints"
         case .removeNode: "remove"
+        case .listJobs: "listJobs"
         }
     }
 }
@@ -145,6 +147,8 @@ public enum FilaWireKey {
     public static let mode = "mode"
     public static let jobKind = "job"
     public static let jobIdentifier = "jobid"
+    public static let taskID = "tid"
+    public static let jobs = "jobs"
     public static let jobPhase = "phase"
     public static let bytesDone = "done"
     public static let bytesTotal = "total"

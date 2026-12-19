@@ -43,6 +43,14 @@ final class TransfersViewController: UIViewController {
         let cell = UICollectionView.CellRegistration<TransferCell, UUID> { [weak self] cell, _, id in
             guard let self, let operation = center.operations.first(where: { $0.id == id }) else { return }
             cell.configure(operation)
+            cell.onCancel = { [weak self] in
+                guard let self, let current = center.operations.first(where: { $0.id == id }) else { return }
+                center.cancel(current)
+            }
+            cell.onUndo = { [weak self] in
+                guard let self, let current = center.operations.first(where: { $0.id == id }) else { return }
+                center.undo(current)
+            }
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collection, indexPath, id in
             collection.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: id)
@@ -56,7 +64,13 @@ final class TransfersViewController: UIViewController {
             },
             footer: { section, view in
                 var content = UIListContentConfiguration.groupedFooter()
-                content.text = section == .running ? String(localized: "Tasks stop if you close Fila.") : nil
+                if section == .running {
+                    content.text = FileSession.shared.hello?.isPrivileged == true
+                        ? String(localized: "Copy, move, and archive tasks continue in the background even if you close Fila.")
+                        : String(localized: "Tasks stop if you close Fila.")
+                } else {
+                    content.text = nil
+                }
                 view.contentConfiguration = content
             },
         )
@@ -97,7 +111,7 @@ final class TransfersViewController: UIViewController {
             )
             close.accessibilityLabel = String(localized: "Close")
             controller.navigationItem.leftBarButtonItem = close
-            top.presentAsSheet(navigation)
+            top.presentAsSheet(navigation, detents: [.medium(), .large()])
         }
     }
 }
