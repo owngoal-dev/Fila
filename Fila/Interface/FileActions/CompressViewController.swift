@@ -323,7 +323,8 @@ private final class TextFieldCell: UICollectionViewListCell {
         }
         contentView.addSubview(row)
         row.snp.makeConstraints {
-            $0.edges.equalTo(contentView.layoutMarginsGuide)
+            $0.leading.trailing.equalTo(contentView.layoutMarginsGuide)
+            $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.small)
             $0.height.greaterThanOrEqualTo(FilaUI.minimumTapTarget - 2 * FilaUI.Spacing.small)
         }
     }

@@ -39,7 +39,10 @@ final class MusicTrackCell: UICollectionViewListCell {
             $0.spacing = FilaUI.Spacing.medium
         }
         contentView.addSubview(row)
-        row.snp.makeConstraints { $0.edges.equalTo(contentView.layoutMarginsGuide) }
+        row.snp.makeConstraints {
+            $0.leading.trailing.equalTo(contentView.layoutMarginsGuide)
+            $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.small)
+        }
         coverView.snp.makeConstraints { $0.size.equalTo(FilaUI.minimumTapTarget) }
         separatorLayoutGuide.snp.makeConstraints { $0.leading.equalTo(titleLabel) }
         accessories = [.disclosureIndicator()]

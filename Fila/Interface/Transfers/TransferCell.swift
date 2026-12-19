@@ -74,7 +74,7 @@ final class TransferCell: UICollectionViewListCell {
         text.snp.makeConstraints {
             $0.leading.equalTo(symbolView.snp.trailing).offset(FilaUI.Spacing.medium)
             $0.trailing.equalTo(contentView.layoutMarginsGuide)
-            $0.top.bottom.equalTo(contentView.layoutMarginsGuide).inset(FilaUI.Spacing.compact)
+            $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.medium)
         }
         separatorLayoutGuide.snp.makeConstraints { $0.leading.equalTo(text) }
         spinner.setContentHuggingPriority(.required, for: .horizontal)
