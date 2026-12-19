@@ -258,8 +258,13 @@ final class OperationCenter: ObservableObject {
 
     // MARK: - Daemon jobs
 
-    func copy(_ paths: [String], to destination: String, overwrite: Bool = false) {
-        begin(JobRequest(kind: .copy, sources: paths, destination: destination, overwrite: overwrite), kind: .copy, subtitle: Self.describe(paths, destination: destination))
+    func copy(_ paths: [String], to destination: String, overwrite: Bool = false, whenFinished: (() -> Void)? = nil) {
+        begin(
+            JobRequest(kind: .copy, sources: paths, destination: destination, overwrite: overwrite),
+            kind: .copy,
+            subtitle: Self.describe(paths, destination: destination),
+            whenFinished: whenFinished,
+        )
     }
 
     func move(_ paths: [String], to destination: String, overwrite: Bool = false) {
@@ -395,14 +400,34 @@ final class OperationCenter: ObservableObject {
         }
     }
 
-    private func begin(_ request: JobRequest, kind: Kind, subtitle: String, undo: Undo? = nil) {
-        guard !request.sources.isEmpty else { return }
+    private func begin(
+        _ request: JobRequest,
+        kind: Kind,
+        subtitle: String,
+        undo: Undo? = nil,
+        whenFinished: (() -> Void)? = nil,
+    ) {
+        guard !request.sources.isEmpty else {
+            whenFinished?()
+            return
+        }
         let logSubject = Self.describeForLog(request.sources, destination: request.destination)
         Task { [weak self] in
-            guard let self else { return }
+            guard let self else {
+                whenFinished?()
+                return
+            }
             do {
-                try await startJob(request, kind: kind, title: kind.runningTitle, subtitle: subtitle, undo: undo)
+                try await startJob(
+                    request,
+                    kind: kind,
+                    title: kind.runningTitle,
+                    subtitle: subtitle,
+                    undo: undo,
+                    whenFinished: whenFinished.map { finish in { _ in finish() } },
+                )
             } catch {
+                whenFinished?()
                 record(
                     kind: kind,
                     subtitle: subtitle,

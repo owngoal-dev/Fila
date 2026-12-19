@@ -299,7 +299,9 @@ final class CoreAudioPlayerViewController: TabContentViewController {
 
         view.addSubview(content)
         content.snp.makeConstraints { make in
-            make.centerY.equalToSuperview()
+            make.centerY.equalTo(view.safeAreaLayoutGuide).priority(.high)
+            make.top.greaterThanOrEqualTo(view.safeAreaLayoutGuide).inset(FilaUI.Spacing.large)
+            make.bottom.lessThanOrEqualTo(view.safeAreaLayoutGuide).inset(FilaUI.Spacing.large)
             make.leading.trailing.equalTo(view.safeAreaLayoutGuide).inset(28)
         }
     }

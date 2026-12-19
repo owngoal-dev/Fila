@@ -37,7 +37,10 @@ final class HexViewerViewController: TabContentViewController {
             $0.register(HexRowCell.self, forCellReuseIdentifier: HexRowCell.identifier)
         }
         view.addSubview(table)
-        table.snp.makeConstraints { $0.edges.equalToSuperview() }
+        table.snp.makeConstraints {
+            $0.top.bottom.equalToSuperview()
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+        }
 
         viewerContainer?.childMenuElements = [UIAction(
             title: String(localized: "Go to Offset"),
@@ -59,7 +62,8 @@ final class HexViewerViewController: TabContentViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let width = max(1, table.bounds.width - table.layoutMargins.left - table.layoutMargins.right)
+        let margin = FilaUI.horizontalListMargin(for: traitCollection, containerWidth: table.bounds.width)
+        let width = max(1, table.bounds.width - 2 * margin)
         let font = HexRowCell.font
         let characterWidth = "0".size(withAttributes: [.font: font]).width
         let newWidth = width >= characterWidth * 68 ? 16 : 8
@@ -155,6 +159,8 @@ extension HexViewerViewController: UITableViewDataSource {
 final class HexRowCell: UITableViewCell {
     static let identifier = "HexRow"
     private let line = UILabel()
+    private var leadingInset: Constraint?
+    private var trailingInset: Constraint?
     static var font: UIFont {
         UIFontMetrics(forTextStyle: .body).scaledFont(for: .monospacedSystemFont(ofSize: 13, weight: .regular))
     }
@@ -170,10 +176,18 @@ final class HexRowCell: UITableViewCell {
         contentView.addSubview(line)
         isAccessibilityElement = true
         line.snp.makeConstraints {
-            $0.leading.trailing.equalTo(contentView.layoutMarginsGuide)
+            leadingInset = $0.leading.equalTo(contentView.safeAreaLayoutGuide).offset(FilaUI.Spacing.large).constraint
+            trailingInset = $0.trailing.equalTo(contentView.safeAreaLayoutGuide).offset(-FilaUI.Spacing.large).constraint
             $0.top.equalToSuperview().offset(FilaUI.Spacing.small)
             $0.bottom.equalToSuperview().offset(-FilaUI.Spacing.small)
         }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let margin = FilaUI.horizontalListMargin(for: traitCollection, containerWidth: window?.bounds.width ?? bounds.width)
+        leadingInset?.update(offset: margin)
+        trailingInset?.update(offset: -margin)
     }
 
     @available(*, unavailable)

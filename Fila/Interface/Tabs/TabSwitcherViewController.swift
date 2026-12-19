@@ -41,7 +41,10 @@ final class TabSwitcherViewController: UIViewController {
             $0.alwaysBounceVertical = true
         }
         view.addSubview(collectionView)
-        collectionView.snp.makeConstraints { $0.edges.equalToSuperview() }
+        collectionView.snp.makeConstraints {
+            $0.top.bottom.equalToSuperview()
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+        }
         buildDataSource()
         apply(animated: false)
         collectionView.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(reorder(_:))))

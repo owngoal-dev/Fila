@@ -2,6 +2,7 @@ import CRemoveFile
 import Darwin
 import FilaBackendKit
 @testable import FilaClient
+import FilaFileOps
 import FilaLog
 import FilaProtocol
 import Foundation
@@ -30,10 +31,18 @@ struct LocalFileBackendTests {
     }
 
     @Test
-    func `The sandboxed backend starts at Documents and holds in-process access`() {
+    func `The sandboxed backend starts at Documents and holds in-process access`() throws {
         let backend = SandboxedLocalFileBackend(documents: URL(fileURLWithPath: scratch.root, isDirectory: true), storage: MemoryStorage())
         #expect(backend.rootPath == scratch.root && backend.access is LocalFileService)
         #expect(SandboxedLocalFileBackend(storage: MemoryStorage()).rootPath.hasSuffix("/Documents"))
+
+        let aliasLink = scratch.path("docs-alias")
+        let targetDir = scratch.directory("docs-real")
+        #expect(symlink(targetDir, aliasLink) == 0)
+        let aliased = SandboxedLocalFileBackend(documents: URL(fileURLWithPath: aliasLink, isDirectory: true), storage: MemoryStorage())
+        #expect(aliased.rootAliases.contains(aliasLink))
+        #expect(aliased.rootAliases.contains(try FilaPath.resolve(targetDir)))
+        #expect(aliased.servicePath(forAbsolute: try FilaPath.resolve(targetDir) + "/Inbox")?.description == "Inbox")
     }
 
     @Test

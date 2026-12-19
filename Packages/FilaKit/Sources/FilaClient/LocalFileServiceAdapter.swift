@@ -24,8 +24,12 @@ final class LocalFileServiceAdapter: FileService, @unchecked Sendable {
     func servicePath(forAbsolute absolute: String) -> ServicePath? {
         if rootPath == "/" { return try? ServicePath(absolute) }
         // Compare UTF-8 bytes so a leading combining mark is not glued to the slash.
-        guard absolute == rootPath || absolute.utf8.starts(with: (rootPath + "/").utf8) else { return nil }
-        return try? ServicePath(String(decoding: absolute.utf8.dropFirst(rootPath.utf8.count), as: UTF8.self))
+        for candidate in LocalFileBackend.pathAliases(for: rootPath) {
+            if absolute == candidate || absolute.utf8.starts(with: (candidate + "/").utf8) {
+                return try? ServicePath(String(decoding: absolute.utf8.dropFirst(candidate.utf8.count), as: UTF8.self))
+            }
+        }
+        return nil
     }
 
     func changes(in directory: ServicePath) async throws -> AsyncThrowingStream<Void, Error> {

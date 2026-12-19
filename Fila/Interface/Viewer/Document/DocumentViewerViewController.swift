@@ -41,7 +41,7 @@ final class DocumentViewerViewController: TabContentViewController, WKNavigation
         view.backgroundColor = .systemBackground
         view.addSubview(webView)
         view.addSubview(status)
-        webView.snp.makeConstraints { $0.edges.equalToSuperview() }
+        webView.snp.makeConstraints { $0.edges.equalTo(view.safeAreaLayoutGuide) }
         status.snp.makeConstraints { $0.edges.equalToSuperview() }
 
         guard let handler else { return abandon("no document type for its name") }

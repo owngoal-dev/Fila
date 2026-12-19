@@ -51,6 +51,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationWillEnterForeground(_: UIApplication) {
+        BackendComposition.host.drainSharedInbox()
         BackendComposition.fileBackends.forEach { $0.setObservationPaused(false) }
         FileSession.shared.operations.reconcileDaemonJobs(failMissingPersistent: true)
     }
