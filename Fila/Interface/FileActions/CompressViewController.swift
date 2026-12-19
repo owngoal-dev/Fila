@@ -294,6 +294,8 @@ extension CompressViewController: UICollectionViewDelegate {
 private final class TextFieldCell: UICollectionViewListCell {
     private let field = UITextField()
     private let suffixLabel = UILabel()
+    private var leadingInset: Constraint?
+    private var trailingInset: Constraint?
     private var onChange: ((String) -> Void)?
 
     override init(frame: CGRect) {
@@ -323,10 +325,18 @@ private final class TextFieldCell: UICollectionViewListCell {
         }
         contentView.addSubview(row)
         row.snp.makeConstraints {
-            $0.leading.trailing.equalTo(contentView.layoutMarginsGuide)
+            leadingInset = $0.leading.equalTo(contentView.safeAreaLayoutGuide).offset(FilaUI.Spacing.large).constraint
+            trailingInset = $0.trailing.equalTo(contentView.safeAreaLayoutGuide).offset(-FilaUI.Spacing.large).constraint
             $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.small)
             $0.height.greaterThanOrEqualTo(FilaUI.minimumTapTarget - 2 * FilaUI.Spacing.small)
         }
+    }
+
+    override func updateConfiguration(using state: UICellConfigurationState) {
+        super.updateConfiguration(using: state)
+        let inset = listContentHorizontalInset()
+        leadingInset?.update(offset: inset)
+        trailingInset?.update(offset: -inset)
     }
 
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("not supported") }

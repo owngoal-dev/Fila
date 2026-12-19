@@ -12,6 +12,8 @@ final class BrowserFooterView: UICollectionReusableView {
     private let stack = UIStackView()
     private let slack = UIView()
     private var buttons: [UIButton] = []
+    private var leadingInset: Constraint?
+    private var trailingInset: Constraint?
 
     var facts: [Fact] = [] {
         didSet { render() }
@@ -28,11 +30,19 @@ final class BrowserFooterView: UICollectionReusableView {
         }
         addSubview(stack)
         stack.snp.makeConstraints {
-            $0.leading.trailing.equalTo(layoutMarginsGuide)
+            leadingInset = $0.leading.equalTo(safeAreaLayoutGuide).offset(FilaUI.Spacing.large).constraint
+            trailingInset = $0.trailing.equalTo(safeAreaLayoutGuide).offset(-FilaUI.Spacing.large).constraint
             $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.large)
         }
         isAccessibilityElement = false
         render()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let margin = FilaUI.horizontalListMargin(for: traitCollection, containerWidth: window?.bounds.width ?? bounds.width)
+        leadingInset?.update(offset: margin)
+        trailingInset?.update(offset: -margin)
     }
 
     @available(*, unavailable)

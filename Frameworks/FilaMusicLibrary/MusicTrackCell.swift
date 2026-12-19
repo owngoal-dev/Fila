@@ -6,6 +6,8 @@ import UIKit
 final class MusicTrackCell: UICollectionViewListCell {
     private var track: MusicLibraryTrack?
     private let coverView = MusicArtworkView()
+    private var leadingInset: Constraint?
+    private var trailingInset: Constraint?
     private let titleLabel = UILabel().then {
         $0.font = .preferredFont(forTextStyle: .headline)
         $0.adjustsFontForContentSizeCategory = true
@@ -40,7 +42,8 @@ final class MusicTrackCell: UICollectionViewListCell {
         }
         contentView.addSubview(row)
         row.snp.makeConstraints {
-            $0.leading.trailing.equalTo(contentView.layoutMarginsGuide)
+            leadingInset = $0.leading.equalTo(contentView.safeAreaLayoutGuide).offset(FilaUI.Spacing.large).constraint
+            trailingInset = $0.trailing.equalTo(contentView.safeAreaLayoutGuide).offset(-FilaUI.Spacing.small).constraint
             $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.small)
         }
         coverView.snp.makeConstraints { $0.size.equalTo(FilaUI.minimumTapTarget) }
@@ -48,6 +51,12 @@ final class MusicTrackCell: UICollectionViewListCell {
         accessories = [.disclosureIndicator()]
         isAccessibilityElement = true
         accessibilityTraits = .button
+    }
+
+    override func updateConfiguration(using state: UICellConfigurationState) {
+        super.updateConfiguration(using: state)
+        leadingInset?.update(offset: listContentHorizontalInset())
+        trailingInset?.update(offset: -listContentHorizontalInset(adjacentToAccessory: true))
     }
 
     @available(*, unavailable)

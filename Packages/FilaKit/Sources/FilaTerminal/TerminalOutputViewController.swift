@@ -47,8 +47,7 @@
             }
             view.addSubview(terminalView)
             terminalView.snp.makeConstraints { make in
-                make.top.bottom.equalTo(view.safeAreaLayoutGuide)
-                make.leading.trailing.equalToSuperview()
+                make.edges.equalTo(view.safeAreaLayoutGuide)
             }
             session.receive("\u{1B}[?25l")
         }

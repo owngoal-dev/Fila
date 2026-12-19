@@ -67,7 +67,7 @@
             addSubview(stack)
             addSubview(spinner)
             spinner.snp.makeConstraints { make in
-                make.centerX.equalToSuperview()
+                make.centerX.equalTo(safeAreaLayoutGuide)
                 make.bottom.equalTo(stack.snp.top).offset(-FilaUI.Spacing.small)
             }
             symbolView.snp.makeConstraints { make in
@@ -75,26 +75,27 @@
                 make.height.equalTo(symbolView.snp.width)
             }
             stack.snp.makeConstraints { make in
-                make.centerX.equalToSuperview()
+                make.centerX.equalTo(safeAreaLayoutGuide)
                 make.centerY.equalTo(band.snp.centerY)
-                make.leading.greaterThanOrEqualTo(layoutMarginsGuide)
-                make.trailing.lessThanOrEqualTo(layoutMarginsGuide)
+                make.leading.greaterThanOrEqualTo(safeAreaLayoutGuide).offset(FilaUI.Spacing.large)
+                make.trailing.lessThanOrEqualTo(safeAreaLayoutGuide).offset(-FilaUI.Spacing.large)
                 make.width.lessThanOrEqualTo(320)
-                make.width.equalTo(layoutMarginsGuide).priority(.high)
+                make.width.equalTo(safeAreaLayoutGuide).offset(-2 * FilaUI.Spacing.large).priority(.high)
             }
-            layoutBand(safeAreaTop: nil)
+            layoutBand(safeAreaTop: nil, safeAreaBottom: nil)
         }
 
-        private func layoutBand(safeAreaTop: ConstraintItem?) {
+        private func layoutBand(safeAreaTop: ConstraintItem?, safeAreaBottom: ConstraintItem?) {
             band.snp.remakeConstraints { make in
                 make.top.equalTo(snp.top).priority(.low)
                 make.top.greaterThanOrEqualTo(snp.top)
                 if let safeAreaTop { make.top.greaterThanOrEqualTo(safeAreaTop) }
                 make.bottom.equalTo(snp.bottom).priority(.low)
                 make.bottom.lessThanOrEqualTo(snp.bottom)
+                if let safeAreaBottom { make.bottom.lessThanOrEqualTo(safeAreaBottom) }
                 if followsKeyboard { make.bottom.lessThanOrEqualTo(keyboardLayoutGuide.snp.top) }
-                make.width.equalTo(self).priority(.low)
-                make.centerX.equalToSuperview()
+                make.width.equalTo(safeAreaLayoutGuide).priority(.low)
+                make.centerX.equalTo(safeAreaLayoutGuide)
             }
         }
 
@@ -122,7 +123,8 @@
 
         override public func updateConstraints() {
             super.updateConstraints()
-            layoutBand(safeAreaTop: findViewController()?.view.safeAreaLayoutGuide.snp.top)
+            let guide = findViewController()?.view.safeAreaLayoutGuide
+            layoutBand(safeAreaTop: guide?.snp.top, safeAreaBottom: guide?.snp.bottom)
         }
     }
 

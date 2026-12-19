@@ -151,6 +151,17 @@
             navigationController?.pushViewController(screen, animated: animated)
         }
 
+        override open func viewDidLoad() {
+            super.viewDidLoad()
+            #if canImport(UIKit, _version: 9127.0.85)
+                if #available(iOS 27.1, *) {
+                    registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (self: TabContentViewController, _) in
+                        self.view.setNeedsLayout()
+                    }
+                }
+            #endif
+        }
+
         override open func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             reloadDecoration()

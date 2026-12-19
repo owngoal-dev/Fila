@@ -35,6 +35,9 @@ final class LogRecordViewController: UIViewController {
             $0.textContainerInset = FilaUI.textContainerInset
         }
         view.addSubview(textView)
-        textView.snp.makeConstraints { $0.edges.equalToSuperview() }
+        textView.snp.makeConstraints {
+            $0.top.bottom.equalToSuperview()
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+        }
     }
 }
