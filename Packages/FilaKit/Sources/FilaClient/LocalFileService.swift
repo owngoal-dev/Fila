@@ -148,8 +148,11 @@ public final class LocalFileService: LocalFileAccess, @unchecked Sendable {
                     FilaLog.warning("job \(identifier): \(line)")
                 }
                 FilaLog.log(FilaLog.level(for: outcome.code), "job \(identifier) \(outcome.path ?? "-") \(FilaLog.describe(outcome))")
-                self.streams.yield(JobUpdate(identifier: identifier, event: .completed(outcome, skipped: work.skippedItems)))
-                self.queue.async { self.jobs[identifier] = nil }
+                let skipped = work.skippedItems
+                self.queue.async {
+                    self.jobs[identifier] = nil
+                    self.streams.yield(JobUpdate(identifier: identifier, event: .completed(outcome, skipped: skipped)))
+                }
             }
             return identifier
         }

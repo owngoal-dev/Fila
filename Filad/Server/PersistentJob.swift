@@ -52,6 +52,10 @@ final class PersistentJob: @unchecked Sendable {
 
     func complete(_ outcome: FilaFailure, skipped: Int64) {
         lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
         finished = true
         let sinks = Array(pacers.values)
         pacers.removeAll()

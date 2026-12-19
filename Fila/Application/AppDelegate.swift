@@ -52,7 +52,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationWillEnterForeground(_: UIApplication) {
         BackendComposition.fileBackends.forEach { $0.setObservationPaused(false) }
-        FileSession.shared.operations.reconcileDaemonJobs()
+        FileSession.shared.operations.reconcileDaemonJobs(failMissingPersistent: true)
     }
 
     func applicationWillTerminate(_: UIApplication) {

@@ -22,6 +22,7 @@ final class TasksPanelView: UIControl {
     private let symbolView = UIImageView()
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
+    private let countBadgeContainer = UIView()
     private let countBadge = UILabel()
     private let percentageLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
@@ -73,6 +74,11 @@ final class TasksPanelView: UIControl {
         }
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        countBadgeContainer.layer.cornerRadius = countBadgeContainer.bounds.height / 2
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if previousTraitCollection?.hasDifferentColorAppearance(comparedTo: traitCollection) == true {
@@ -118,6 +124,7 @@ final class TasksPanelView: UIControl {
             $0.textColor = .label
             $0.lineBreakMode = .byTruncatingTail
             $0.numberOfLines = 1
+            $0.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
         detailLabel.do {
             $0.font = .preferredFont(forTextStyle: .caption1)
@@ -125,18 +132,27 @@ final class TasksPanelView: UIControl {
             $0.textColor = .secondaryLabel
             $0.lineBreakMode = .byTruncatingMiddle
             $0.numberOfLines = 1
+            $0.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        countBadgeContainer.do {
+            $0.backgroundColor = .tertiarySystemFill
+            $0.layer.cornerCurve = .continuous
+            $0.clipsToBounds = true
+            $0.setContentHuggingPriority(.required, for: .horizontal)
+            $0.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
         countBadge.do {
             $0.font = FilaUI.Font.monospacedFootnote
             $0.adjustsFontForContentSizeCategory = true
             $0.textColor = .secondaryLabel
-            $0.backgroundColor = .tertiarySystemFill
             $0.textAlignment = .center
-            $0.layer.cornerRadius = 9
-            $0.layer.cornerCurve = .continuous
-            $0.clipsToBounds = true
             $0.setContentHuggingPriority(.required, for: .horizontal)
             $0.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+        countBadgeContainer.addSubview(countBadge)
+        countBadge.snp.makeConstraints {
+            $0.leading.trailing.equalToSuperview().inset(6)
+            $0.top.bottom.equalToSuperview().inset(1)
         }
         percentageLabel.do {
             $0.font = FilaUI.Font.monospacedFootnote
@@ -172,7 +188,7 @@ final class TasksPanelView: UIControl {
             $0.spacing = 2
             $0.alignment = .fill
         }
-        let trailingStack = UIStackView(arrangedSubviews: [countBadge, percentageLabel, spinner, chevronView]).then {
+        let trailingStack = UIStackView(arrangedSubviews: [countBadgeContainer, percentageLabel, spinner, chevronView]).then {
             $0.axis = .horizontal
             $0.alignment = .center
             $0.spacing = FilaUI.Spacing.small
@@ -187,9 +203,9 @@ final class TasksPanelView: UIControl {
         card.addSubview(progressView)
 
         symbolView.snp.makeConstraints { $0.size.equalTo(24) }
-        countBadge.snp.makeConstraints {
+        countBadgeContainer.snp.makeConstraints {
             $0.width.greaterThanOrEqualTo(22)
-            $0.height.equalTo(18)
+            $0.height.greaterThanOrEqualTo(18)
         }
         row.snp.makeConstraints {
             $0.leading.trailing.equalToSuperview().inset(14)
@@ -241,7 +257,7 @@ final class TasksPanelView: UIControl {
         }
         detailLabel.text = detail
 
-        countBadge.isHidden = totalCount <= 1
+        countBadgeContainer.isHidden = totalCount <= 1
         countBadge.text = totalCount > 1 ? "\(totalCount)" : nil
 
         if let fraction = primary.progress?.fraction {
@@ -287,6 +303,7 @@ final class TasksPanelView: UIControl {
     private func setPanelVisible(_ visible: Bool) {
         guard isPanelVisible != visible else { return }
         isPanelVisible = visible
+        isUserInteractionEnabled = visible
         onVisibilityChange?(visible)
 
         if visible {

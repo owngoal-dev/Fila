@@ -93,7 +93,7 @@ extension FileActions {
             presenter.present(alert, animated: true)
         }
         if let presenter = activePresenter, presenter.viewIfLoaded?.window != nil,
-           presenter.presentedViewController == nil {
+           presenter.presentedViewController == nil, presenter.transitionCoordinator == nil {
             presentPrompt(presenter)
         } else {
             TopPresenter.whenReady(presentPrompt)

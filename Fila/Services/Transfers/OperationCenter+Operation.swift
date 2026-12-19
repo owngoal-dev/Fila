@@ -13,13 +13,6 @@ extension OperationCenter {
             }
         }
 
-        var persistsInDaemon: Bool {
-            switch self {
-            case .copy, .move, .compress, .extract: true
-            default: false
-            }
-        }
-
         init?(jobKind: FilaJobKind) {
             switch jobKind {
             case .copy: self = .copy
@@ -54,12 +47,13 @@ extension OperationCenter {
     struct Operation: Identifiable {
         var id = UUID()
         let kind: Kind
-        let title: String
-        let subtitle: String
+        var title: String
+        var subtitle: String
         var logSubject: String?
         var state: State
-        let affected: [String]
+        var affected: [String]
         var control: Control?
+        var persistsInDaemon = false
         var undo: Undo?
         var feedback: Feedback = .automatic
         var skippedItems: Int64 = 0

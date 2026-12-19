@@ -19,8 +19,18 @@ final class TransferCell: UICollectionViewListCell {
     private let progressStack = UIStackView()
     private let actionButton = UIButton(type: .system)
     private var actionKind: ActionKind = .none
+    private var actionTitle: String?
 
-    private enum ActionKind { case none, cancel, undo }
+    private enum ActionKind: Equatable { case none, cancel, undo }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onCancel = nil
+        onUndo = nil
+        actionKind = .none
+        actionTitle = nil
+        actionButton.isHidden = true
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -143,19 +153,32 @@ final class TransferCell: UICollectionViewListCell {
             setDetail(String(localized: "Stopped when Fila closed. Check for incomplete files."), color: .systemOrange)
         }
 
+        let desiredKind: ActionKind
+        let desiredTitle: String?
+        let desiredColor: UIColor?
         if operation.isCancellable {
-            actionKind = .cancel
-            actionButton.configuration?.title = String(localized: "Cancel")
-            actionButton.configuration?.baseForegroundColor = .secondaryLabel
-            actionButton.isHidden = false
+            desiredKind = .cancel
+            desiredTitle = String(localized: "Cancel")
+            desiredColor = .secondaryLabel
         } else if let undo = operation.undo {
-            actionKind = .undo
-            actionButton.configuration?.title = undo.title
-            actionButton.configuration?.baseForegroundColor = tintColor
-            actionButton.isHidden = false
+            desiredKind = .undo
+            desiredTitle = undo.title
+            desiredColor = tintColor
         } else {
-            actionKind = .none
-            actionButton.isHidden = true
+            desiredKind = .none
+            desiredTitle = nil
+            desiredColor = nil
+        }
+        if desiredKind != actionKind || desiredTitle != actionTitle {
+            actionKind = desiredKind
+            actionTitle = desiredTitle
+            if let desiredTitle, let desiredColor {
+                actionButton.configuration?.title = desiredTitle
+                actionButton.configuration?.baseForegroundColor = desiredColor
+                actionButton.isHidden = false
+            } else {
+                actionButton.isHidden = true
+            }
         }
     }
 

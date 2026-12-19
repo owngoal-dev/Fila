@@ -4,6 +4,7 @@ import UIKit
 
 final class TabNavigationController: UINavigationController {
     weak var owner: RootSplitViewController?
+    var onToolbarVisibilityChanged: (() -> Void)?
 
     private lazy var bar = TabContentBar { [weak self] in self?.owner?.presentTabSwitcher() }
     private(set) var pendingPushes: [UIViewController] = []
@@ -22,6 +23,7 @@ final class TabNavigationController: UINavigationController {
 
     override func setToolbarHidden(_: Bool, animated: Bool) {
         super.setToolbarHidden(topViewController?.toolbarItems?.isEmpty != false, animated: animated)
+        onToolbarVisibilityChanged?()
     }
 
     private func transition(

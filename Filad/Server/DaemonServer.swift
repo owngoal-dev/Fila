@@ -348,16 +348,17 @@ final class DaemonServer: @unchecked Sendable {
                 }
                 let skipped = job.skippedItems
                 FilaLog.log(FilaLog.level(for: outcome.code), "job \(identifier) \(outcome.path ?? "-") \(FilaLog.describe(outcome))")
-                persistent.complete(outcome, skipped: skipped)
+                let summarizedSources = Array(request.sources.prefix(DaemonJobStore.maximumSourcesPerSnapshot))
                 let snapshot = JobSnapshot(
                     identifier: identifier,
                     taskID: taskID,
                     kind: request.kind,
-                    sources: request.sources,
+                    sources: summarizedSources,
                     destination: request.destination,
                     status: .completed(outcome, skipped: skipped),
                 )
-                self?.controlQueue.async { self?.persistentJobFinished(snapshot) }
+                // Deliver completion on `controlQueue` so `listJobs` is strictly serialized with completion.
+                self?.controlQueue.async { self?.persistentJobFinished(persistent, outcome: outcome, skipped: skipped, snapshot: snapshot) }
             }
             return identifier
         }
@@ -388,8 +389,9 @@ final class DaemonServer: @unchecked Sendable {
         scheduleIdleExit()
     }
 
-    private func persistentJobFinished(_ snapshot: JobSnapshot) {
+    private func persistentJobFinished(_ persistent: PersistentJob, outcome: FilaFailure, skipped: Int64, snapshot: JobSnapshot) {
         dispatchPrecondition(condition: .onQueue(controlQueue))
+        persistent.complete(outcome, skipped: skipped)
         persistentJobs[snapshot.identifier] = nil
         runningJobCount -= 1
         completedJobs.removeAll { $0.taskID == snapshot.taskID }

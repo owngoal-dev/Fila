@@ -36,7 +36,7 @@ final class TaskNotifications: NSObject {
 
     func notifyCompletion(of operation: OperationCenter.Operation) {
         guard !operation.kind.isInstant else { return }
-        guard UIApplication.shared.applicationState != .active else { return }
+        guard UIApplication.shared.applicationState == .background else { return }
         guard operation.succeeded || operation.failure != nil else { return }
 
         let content = UNMutableNotificationContent()

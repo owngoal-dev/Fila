@@ -29,6 +29,7 @@ final class OperationCenter: ObservableObject {
     private var pendingBreadcrumbs: [Breadcrumb] = []
     private var settledDaemonTaskIDs: [UUID] = []
     private var launchReconciled = false
+    private var pendingFailMissingPersistent = false
     private var reconcileTask: Task<Void, Never>?
 
     private static let finishedLimit = 20
@@ -58,7 +59,7 @@ final class OperationCenter: ObservableObject {
         var hasPersistentDaemonJobs = false
         for operation in operations where operation.isRunning {
             guard case .job = operation.control else { continue }
-            if operation.kind.persistsInDaemon {
+            if operation.persistsInDaemon {
                 hasPersistentDaemonJobs = true
             } else {
                 ephemeralLost.append(operation.id)
@@ -78,26 +79,37 @@ final class OperationCenter: ObservableObject {
     }
 
     func reconcileDaemonJobs(failMissingPersistent: Bool = false) {
+        if failMissingPersistent { pendingFailMissingPersistent = true }
         reconcileTask?.cancel()
+        let delayForLinkRecovery = failMissingPersistent
         reconcileTask = Task { [weak self] in
             guard let self else { return }
-            if failMissingPersistent {
+            if delayForLinkRecovery {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard !Task.isCancelled else { return }
             }
             _ = await session.ready()
             guard !Task.isCancelled else { return }
+            startsInFlight += 1
+            defer {
+                startsInFlight -= 1
+                if startsInFlight == 0 { earlyCompletions.removeAll() }
+            }
             let snapshots: [JobSnapshot]
             do {
                 snapshots = try await session.perform(retryOnDisconnect: true) { try await $0.listJobs() }
             } catch {
                 FilaLog.warning("failed to list daemon jobs: \(error)")
-                if failMissingPersistent { failAllRunningPersistentDaemonJobs() }
+                let shouldFailMissing = pendingFailMissingPersistent
+                pendingFailMissingPersistent = false
+                if shouldFailMissing { failAllRunningPersistentDaemonJobs() }
                 finalizeUnmatchedBreadcrumbs()
                 return
             }
             guard !Task.isCancelled else { return }
-            applyDaemonSnapshots(snapshots, failMissingPersistent: failMissingPersistent)
+            let shouldFailMissing = pendingFailMissingPersistent
+            pendingFailMissingPersistent = false
+            applyDaemonSnapshots(snapshots, failMissingPersistent: shouldFailMissing)
             finalizeUnmatchedBreadcrumbs()
         }
     }
@@ -113,6 +125,7 @@ final class OperationCenter: ObservableObject {
                 let breadcrumb = removePendingBreadcrumb(id: snapshot.taskID)
                 if let index = operations.firstIndex(where: { $0.id == snapshot.taskID && $0.isRunning }) {
                     operations[index].control = .job(snapshot.identifier)
+                    operations[index].persistsInDaemon = snapshot.kind.persistsAcrossDisconnect
                     operations[index].state = .running(progress ?? operations[index].progress)
                 } else if !operations.contains(where: { $0.id == snapshot.taskID }) {
                     let affected = Self.affectedDirectories(sources: snapshot.sources, destination: snapshot.destination)
@@ -126,10 +139,14 @@ final class OperationCenter: ObservableObject {
                         state: .running(progress),
                         affected: breadcrumb?.affected.isEmpty == false ? breadcrumb!.affected : affected,
                         control: .job(snapshot.identifier),
+                        persistsInDaemon: snapshot.kind.persistsAcrossDisconnect,
                         undo: nil,
-                        feedback: kind == .copy || kind == .move ? .silent : .automatic,
+                        feedback: .automatic,
                     )
                     append(operation)
+                }
+                if let early = earlyCompletions.removeValue(forKey: snapshot.identifier) {
+                    finish(snapshot.taskID, early.outcome, skipped: early.skipped)
                 }
             case let .completed(failure, skipped):
                 matchedRunningIDs.insert(snapshot.taskID)
@@ -151,8 +168,9 @@ final class OperationCenter: ObservableObject {
                         state: .finished(failure),
                         affected: affected,
                         control: nil,
+                        persistsInDaemon: snapshot.kind.persistsAcrossDisconnect,
                         undo: nil,
-                        feedback: kind == .copy || kind == .move ? .silent : .automatic,
+                        feedback: .automatic,
                         skippedItems: skipped,
                     )
                     append(operation)
@@ -165,7 +183,7 @@ final class OperationCenter: ObservableObject {
 
         if failMissingPersistent {
             let missing = operations.compactMap { operation -> UUID? in
-                guard operation.isRunning, operation.isDaemonJob, operation.kind.persistsInDaemon,
+                guard operation.isRunning, operation.isDaemonJob, operation.persistsInDaemon,
                       !matchedRunningIDs.contains(operation.id) else { return nil }
                 return operation.id
             }
@@ -180,7 +198,7 @@ final class OperationCenter: ObservableObject {
 
     private func failAllRunningPersistentDaemonJobs() {
         let running = operations.compactMap { operation -> UUID? in
-            guard operation.isRunning, operation.isDaemonJob, operation.kind.persistsInDaemon else { return nil }
+            guard operation.isRunning, operation.isDaemonJob, operation.persistsInDaemon else { return nil }
             return operation.id
         }
         for identity in running {
@@ -293,13 +311,41 @@ final class OperationCenter: ObservableObject {
             if startsInFlight == 0 { earlyCompletions.removeAll() }
         }
         let identifier = try await session.perform { try await $0.startJob(request) }
+        // A concurrent `reconcileDaemonJobs()` may already have attached this taskID while `startJob` awaited XPC.
+        if let existing = operations.firstIndex(where: { $0.id == taskID }) {
+            switch operations[existing].state {
+            case .running:
+                operations[existing].title = title
+                operations[existing].subtitle = subtitle
+                operations[existing].logSubject = Self.describeForLog(request.sources, destination: request.destination)
+                operations[existing].affected = directories
+                operations[existing].control = .job(identifier)
+                operations[existing].persistsInDaemon = request.kind.persistsAcrossDisconnect
+                operations[existing].undo = undo
+                operations[existing].feedback = feedback
+                operations[existing].whenFinished = whenFinished
+                changed()
+                if let early = earlyCompletions.removeValue(forKey: identifier) {
+                    finish(taskID, early.outcome, skipped: early.skipped)
+                }
+            case let .finished(failure):
+                whenFinished?(failure)
+            case .interrupted:
+                whenFinished?(FilaFailure(code: .operationFailed, systemError: ECONNRESET))
+            }
+            return identifier
+        }
         // `filad` resets job IDs per daemon run; retire any stale row still holding this ID.
-        if let stale = index(ofJob: identifier) {
-            operations[stale].state = .interrupted
-            operations[stale].control = nil
-            operations[stale].undo = nil
-            operations[stale].whenFinished?(FilaFailure(code: .operationFailed, systemError: ECONNRESET))
-            operations[stale].whenFinished = nil
+        if let staleIndex = index(ofJob: identifier) {
+            var stale = operations.remove(at: staleIndex)
+            stale.state = .interrupted
+            stale.control = nil
+            stale.undo = nil
+            let completion = stale.whenFinished
+            stale.whenFinished = nil
+            place(stale)
+            trimFinished()
+            completion?(FilaFailure(code: .operationFailed, systemError: ECONNRESET))
         }
         let operation = Operation(
             id: taskID,
@@ -310,6 +356,7 @@ final class OperationCenter: ObservableObject {
             state: .running(nil),
             affected: directories,
             control: .job(identifier),
+            persistsInDaemon: request.kind.persistsAcrossDisconnect,
             undo: undo,
             feedback: feedback,
             whenFinished: whenFinished,
@@ -499,7 +546,7 @@ final class OperationCenter: ObservableObject {
     private func finish(_ identity: UUID, _ failure: FilaFailure, skipped: Int64 = 0) {
         guard let index = operations.firstIndex(where: { $0.id == identity }),
               operations[index].isRunning else { return }
-        let wasPersistentDaemonJob = operations[index].isDaemonJob && operations[index].kind.persistsInDaemon
+        let wasPersistentDaemonJob = operations[index].isDaemonJob && operations[index].persistsInDaemon
         operations[index].state = .finished(failure)
         operations[index].skippedItems = skipped
         operations[index].control = nil

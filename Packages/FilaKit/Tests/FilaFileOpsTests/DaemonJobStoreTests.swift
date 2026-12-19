@@ -69,4 +69,27 @@ struct DaemonJobStoreTests {
         let store = DaemonJobStore(url: file)
         #expect(store.load().isEmpty)
     }
+
+    @Test("Symlink at store path is refused without reading target")
+    func symlinkIsRefused() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fila-job-store-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let realFile = dir.appendingPathComponent("real.json")
+        let seeded = DaemonJobStore(url: realFile)
+        seeded.record(JobSnapshot(
+            identifier: 1,
+            taskID: UUID(),
+            kind: .copy,
+            sources: ["/src/a"],
+            destination: "/dst",
+            status: .completed(FilaFailure(code: .success), skipped: 0),
+        ))
+        let link = dir.appendingPathComponent("link.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: realFile)
+
+        let store = DaemonJobStore(url: link)
+        #expect(store.load().isEmpty)
+    }
 }
