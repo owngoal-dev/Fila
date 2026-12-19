@@ -16,6 +16,7 @@ final class LogRecordViewController: UIViewController {
                 UIPasteboard.general.string = LogViewController.exportLine(record)
             },
         ]))
+        more.title = String(localized: "More")
         more.accessibilityLabel = String(localized: "More")
         navigationItem.rightBarButtonItem = more
     }

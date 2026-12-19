@@ -586,14 +586,7 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
                     attributes: visible.isEmpty ? .disabled : [],
                 ) { [weak self] _ in self?.setEditing(true, animated: true) }
                 let running = session.operations.operations.filter(\.isRunning).count
-                let transfers: [UIMenuElement] = running > 0 ? [UIMenu(options: .displayInline, children: [
-                    UIAction(
-                        title: String(localized: "Tasks"),
-                        subtitle: String(localized: "\(running) in progress"),
-                        image: UIImage(systemName: "tray.and.arrow.down.fill"),
-                    ) { _ in TransfersViewController.presentAsSheet() },
-                ])] : []
-                done(browserMenuElements(folderAction: isTrash ? emptyTrashAction() : newMenu(), selectAction: select) + transfers)
+                done(browserMenuElements(selectAction: select, runningTasks: running))
             },
         ])
     }

@@ -206,11 +206,17 @@ final class PropertiesViewController: TabContentViewController {
             self?.dismiss(animated: true)
         }
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
-            UIDeferredMenuElement.uncached { complete in
-                complete(actions.menuElements(for: path, node: node, includesProperties: false))
+            UIDeferredMenuElement.uncached { [weak self] complete in
+                guard let self else { complete([]); return }
+                complete(actions.menuElements(
+                    for: path,
+                    node: node,
+                    trailing: [settingsMenuElement],
+                    includesProperties: false,
+                ))
             },
-            settingsMenuElement,
         ]))
+        more.title = String(localized: "More")
         more.accessibilityLabel = String(localized: "More")
         trailingNavigationItems = [more]
     }

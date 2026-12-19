@@ -158,9 +158,11 @@ final class PropertyListEditorViewController: TabContentViewController {
             container.refreshBarItems()
         } else {
             let owner = document.rootController?.viewerContainer
-            let elements = FilaMenu.groups(menuElements())
-                + (owner?.fileMenuElements(presenting: self) ?? [])
-                + [settingsMenuElement]
+            let elements = owner?.fileMenuElements(
+                presenting: self,
+                additional: menuElements(),
+                trailing: [settingsMenuElement],
+            ) ?? FilaMenu.groups(menuElements(), [settingsMenuElement])
             menuItem.menu = UIMenu(children: elements)
             menuItem.isEnabled = !document.isSaving
             trailingNavigationItems = [menuItem]

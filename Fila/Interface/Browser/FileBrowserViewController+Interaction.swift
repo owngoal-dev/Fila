@@ -74,9 +74,15 @@ extension FileBrowserViewController: UICollectionViewDelegate {
     }
 
     func collectionView(
-        _: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point _: CGPoint,
+        _ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point _: CGPoint,
     ) -> UIContextMenuConfiguration? {
         guard let node = dataSource.itemIdentifier(for: indexPath) else { return nil }
+        if isEditing {
+            guard collectionView.indexPathsForSelectedItems?.contains(indexPath) == true else { return nil }
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                self?.selectionContextMenu()
+            }
+        }
         let path = path(of: node)
         let decoration = node.kind == .directory ? appFolders[node.name] : nil
         return UIContextMenuConfiguration(identifier: node.name as NSString, previewProvider: {

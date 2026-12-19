@@ -12,17 +12,15 @@ extension FileBrowserViewController {
 
     func contextMenu(for node: FileNode) -> UIMenu {
         let path = path(of: node)
-        var file: [UIMenuElement] = []
+        var navigation: [UIMenuElement] = []
         if node.isNavigable, !isTrash {
-            file.append(UIMenu(options: .displayInline, children: [
-                UIAction(title: String(localized: "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-                    self?.shell?.openInNewTab(path)
-                },
-            ]))
+            navigation.append(UIAction(title: String(localized: "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                self?.shell?.openInNewTab(path)
+            })
         }
         if node.kind == .symbolicLink, !isTrash, let link = node.link {
             let broken = link.isBroken
-            file.append(UIAction(
+            navigation.append(UIAction(
                 title: String(localized: "Show Original"),
                 subtitle: broken ? String(localized: "The original item no longer exists.") : nil,
                 image: UIImage(systemName: "arrowshape.turn.up.right.circle"),
@@ -32,13 +30,47 @@ extension FileBrowserViewController {
                 shell?.follow(link.resolvedKind == .directory ? .directory(original) : .reveal(original))
             })
         }
-        return UIMenu(children: fileActions.menuElements(
-            for: path,
-            node: node,
-            additional: file,
-            select: isEditing ? nil : { [weak self] in self?.select(node) },
-            preview: { [weak self] in self?.preview(node) },
-        ))
+        return UIMenu(
+            title: node.name,
+            children: fileActions.menuElements(
+                for: path,
+                node: node,
+                additional: navigation,
+                select: isEditing ? nil : { [weak self] in self?.select(node) },
+                preview: { [weak self] in self?.preview(node) },
+            ),
+        )
+    }
+
+    func selectionContextMenu() -> UIMenu? {
+        let paths = selectedPaths()
+        guard !paths.isEmpty else { return nil }
+        let title = String(localized: "\(paths.count) items")
+        if isTrash {
+            let putBack = UIAction(title: String(localized: "Put Back"), image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
+                self?.putBack(paths)
+            }
+            let delete = UIAction(title: String(localized: "Delete Permanently"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                self?.delete(paths, permanently: true)
+            }
+            return UIMenu(title: title, children: FilaMenu.groups([putBack], [delete]))
+        }
+        let editing: [UIMenuElement] = [
+            UIAction(title: String(localized: "Copy"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                self?.takeSelection(cut: false)
+            },
+            UIAction(title: String(localized: "Move"), image: UIImage(systemName: "scissors")) { [weak self] _ in
+                self?.takeSelection(cut: true)
+            },
+            UIAction(title: String(localized: "Compress"), image: UIImage(systemName: "doc.zipper")) { [weak self] _ in
+                guard let self else { return }
+                FileActions(presenter: self, directory: directory).promptCompress(paths)
+            },
+        ]
+        let delete = UIAction(title: FileActions.deleteTitle, image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+            self?.delete(paths)
+        }
+        return UIMenu(title: title, children: FilaMenu.groups(editing, [delete]))
     }
 
     func emptyTrashAction() -> UIAction {
@@ -60,7 +92,8 @@ extension FileBrowserViewController {
         return URL(fileURLWithPath: joined).standardizedFileURL.path
     }
 
-    func browserMenuElements(folderAction: UIMenuElement, selectAction: UIAction) -> [UIMenuElement] {
+    func browserMenuElements(selectAction: UIAction, runningTasks: Int) -> [UIMenuElement] {
+        let creation: [UIMenuElement] = isTrash ? [] : [newMenu()]
         let actions: [UIMenuElement] = [
             selectAction,
             favoriteToggleAction(keepsMenuOpen: true),
@@ -75,11 +108,22 @@ extension FileBrowserViewController {
             UIMenu(title: String(localized: "Sort By"), image: UIImage(systemName: "arrow.up.arrow.down"), children: sortMenuElements()),
         ]
         let narrow = traitCollection.horizontalSizeClass == .compact
-        let navigation: [UIMenuElement] = [
-            narrow ? nil : UIMenu(title: String(localized: "Go"), image: UIImage(systemName: "arrow.right.circle"), children: goMenuElements()),
-            settingsMenuElement,
-        ].compactMap(\.self)
-        return FilaMenu.groups(actions, display, [folderAction], navigation)
+        var tools: [UIMenuElement] = []
+        if !narrow {
+            tools.append(UIAction(title: String(localized: "Go to Path…"), image: UIImage(systemName: "arrow.right.circle")) { [weak self] _ in
+                self?.promptGoToPath()
+            })
+        }
+        if runningTasks > 0 {
+            tools.append(UIAction(
+                title: String(localized: "Tasks"),
+                subtitle: String(localized: "\(runningTasks) in progress"),
+                image: UIImage(systemName: "tray.and.arrow.down.fill"),
+            ) { _ in TransfersViewController.presentAsSheet() })
+        }
+        tools.append(settingsMenuElement)
+        let destructive: [UIMenuElement] = isTrash ? [emptyTrashAction()] : []
+        return FilaMenu.groups(creation, actions, display, tools, destructive)
     }
 
     private func layoutToggleAction() -> UIAction {
@@ -150,14 +194,6 @@ extension FileBrowserViewController {
                 ))
             },
         ])
-    }
-
-    private func goMenuElements() -> [UIMenuElement] {
-        FilaMenu.destinations(
-            goToPath: { [weak self] in self?.promptGoToPath() },
-            open: { [weak self] in self?.open(directory: $0) },
-            openLocation: { [weak self] in self?.openLocation($0) },
-        )
     }
 
     private func openLocation(_ location: BackendLocation) {

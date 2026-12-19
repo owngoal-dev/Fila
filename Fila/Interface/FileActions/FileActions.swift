@@ -78,15 +78,15 @@ final class FileActions {
         for path: String,
         node: FileNode,
         additional: [UIMenuElement] = [],
+        trailing: [UIMenuElement] = [],
         includesProperties: Bool = true,
-        groupsFileOperations: Bool = false,
         offersExtraction: Bool = true,
         select: (() -> Void)? = nil,
         preview: (() -> Void)? = nil,
         confirm: @escaping (@escaping () -> Void) -> Void = { $0() },
     ) -> [UIMenuElement] {
         if Self.isInTrash(path) {
-            return trashMenuElements(for: path, additional: additional, confirm: confirm)
+            return trashMenuElements(for: path, additional: additional, trailing: trailing, includesProperties: includesProperties, confirm: confirm)
         }
         let run: [UIMenuElement] = SystemCapabilities.runsPrograms && Self.canRun(node) ? [UIMenu(
             title: String(localized: "Run"),
@@ -103,16 +103,18 @@ final class FileActions {
         let selection: [UIMenuElement] = select.map { choose in
             [UIAction(title: String(localized: "Select"), image: UIImage(systemName: "checkmark.circle")) { _ in confirm(choose) }]
         } ?? []
-        let previewActions: [UIMenuElement] = preview.map { open in
-            [UIAction(title: String(localized: "Preview"), image: UIImage(systemName: "eye")) { _ in confirm(open) }]
-        } ?? []
         let isArchive = !node.isNavigable && FileFormat.detect(head: Data(), name: node.name) == .archive
+        let previewActions: [UIMenuElement] = isArchive
+            ? preview.map { open in
+                [UIAction(title: String(localized: "Preview"), image: UIImage(systemName: "eye")) { _ in confirm(open) }]
+            } ?? []
+            : []
         let extraction: [UIMenuElement] = isArchive && offersExtraction ? [
             UIAction(title: String(localized: "Extract"), image: UIImage(systemName: OperationCenter.Kind.extract.symbol)) { [self] _ in
                 confirm { self.extract(path) }
             },
         ] : []
-        let inspection = additional + selection + previewActions + extraction + properties
+        let inspection = selection + previewActions + extraction + properties
         let copy = UIMenu(
             title: String(localized: "Copy"),
             image: UIImage(systemName: "doc.on.doc"),
@@ -151,37 +153,31 @@ final class FileActions {
                 confirm { self.delete([path]) }
             },
         ]
-        if groupsFileOperations {
-            let file = UIMenu(
-                title: String(localized: "File Actions"),
-                image: UIImage(systemName: "doc"),
-                children: FilaMenu.groups(operations, opening, destructive),
-            )
-            return FilaMenu.groups(inspection, [file])
-        }
-        return FilaMenu.groups(inspection, operations, opening, destructive)
+        return FilaMenu.groups(additional, inspection, operations, opening, trailing, destructive)
     }
 
     private func trashMenuElements(
         for path: String,
         additional: [UIMenuElement],
+        trailing: [UIMenuElement],
+        includesProperties: Bool,
         confirm: @escaping (@escaping () -> Void) -> Void,
     ) -> [UIMenuElement] {
-        [
-            UIMenu(options: .displayInline, children: additional + [
-                UIAction(title: String(localized: "Put Back"), image: UIImage(systemName: "arrow.uturn.backward")) { [self] _ in
-                    confirm { self.putBack([path]) }
-                },
-                UIAction(title: String(localized: "Properties"), image: UIImage(systemName: "info.circle")) { [self] _ in
-                    showProperties(path)
-                },
-            ]),
-            UIMenu(options: .displayInline, children: [
-                UIAction(title: String(localized: "Delete Permanently"), image: UIImage(systemName: "trash"), attributes: .destructive) { [self] _ in
-                    confirm { self.delete([path], permanently: true) }
-                },
-            ]),
+        var actions: [UIMenuElement] = [
+            UIAction(title: String(localized: "Put Back"), image: UIImage(systemName: "arrow.uturn.backward")) { [self] _ in
+                confirm { self.putBack([path]) }
+            },
         ]
+        if includesProperties {
+            actions.append(UIAction(title: String(localized: "Properties"), image: UIImage(systemName: "info.circle")) { [self] _ in
+                showProperties(path)
+            })
+        }
+        return FilaMenu.groups(additional, actions, trailing, [
+            UIAction(title: String(localized: "Delete Permanently"), image: UIImage(systemName: "trash"), attributes: .destructive) { [self] _ in
+                confirm { self.delete([path], permanently: true) }
+            },
+        ])
     }
 
     func putBack(_ paths: [String]) {
