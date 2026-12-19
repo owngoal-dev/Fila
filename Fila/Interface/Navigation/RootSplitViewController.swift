@@ -15,6 +15,8 @@ final class RootSplitViewController: UISplitViewController {
     private lazy var columnToggle = makeSidebarToggle()
     private var announcedDisplayMode: UISplitViewController.DisplayMode?
     private var animateToggleTransfer = false
+    var pendingFileImports: [URL] = []
+    var pendingFileImportTask: Task<Void, Never>?
 
     init(sessionIdentifier: String) {
         tabs = BrowserTabStore(sessionIdentifier: sessionIdentifier)
@@ -133,9 +135,9 @@ final class RootSplitViewController: UISplitViewController {
 
     private func hasParent(_ directory: String) -> Bool {
         guard directory != "/" else { return false }
-        let root = FileSession.shared.local.rootPath
-        guard root != "/" else { return true }
-        return ![root, URL(fileURLWithPath: root).resolvingSymlinksInPath().path].contains(directory)
+        let local = FileSession.shared.local
+        guard local.rootPath != "/" else { return true }
+        return !local.rootAliases.contains(directory)
     }
 
     private func navigateBack(to requested: UIViewController? = nil) {

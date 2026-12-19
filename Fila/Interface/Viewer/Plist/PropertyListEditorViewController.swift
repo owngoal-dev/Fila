@@ -94,7 +94,10 @@ final class PropertyListEditorViewController: TabContentViewController {
             $0.register(UITableViewCell.self, forCellReuseIdentifier: "Row")
         }
         view.addSubview(table)
-        table.snp.makeConstraints { $0.edges.equalToSuperview() }
+        table.snp.makeConstraints {
+            $0.top.bottom.equalToSuperview()
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+        }
         if document.root == nil { load() }
         refresh()
     }

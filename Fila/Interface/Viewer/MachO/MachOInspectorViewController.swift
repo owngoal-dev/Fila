@@ -52,7 +52,10 @@ final class MachOInspectorViewController: TabContentViewController {
         }
         buildDataSource()
         view.addSubview(table)
-        table.snp.makeConstraints { $0.edges.equalToSuperview() }
+        table.snp.makeConstraints {
+            $0.top.bottom.equalToSuperview()
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {

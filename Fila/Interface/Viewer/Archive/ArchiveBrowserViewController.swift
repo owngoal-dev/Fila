@@ -111,7 +111,10 @@ final class ArchiveBrowserViewController: TabContentViewController {
             $0.allowsMultipleSelectionDuringEditing = true
         }
         view.addSubview(collectionView)
-        collectionView.snp.makeConstraints { $0.edges.equalToSuperview() }
+        collectionView.snp.makeConstraints {
+            $0.top.bottom.equalToSuperview()
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+        }
 
         let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, item in
             var content = UIListContentConfiguration.subtitleCell()
@@ -154,8 +157,8 @@ final class ArchiveBrowserViewController: TabContentViewController {
 
         view.addSubview(stagingLabel)
         stagingLabel.snp.makeConstraints {
-            $0.leading.trailing.equalTo(view.readableContentGuide)
-            $0.centerY.equalToSuperview()
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide).inset(FilaUI.Spacing.large)
+            $0.centerY.equalTo(view.safeAreaLayoutGuide)
         }
 
         refreshActions()

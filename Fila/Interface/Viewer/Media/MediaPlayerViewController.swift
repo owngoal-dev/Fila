@@ -91,7 +91,8 @@ final class MediaPlayerViewController: TabContentViewController {
                 }
             }
         }
-        embedViewerChild(controller)
+        controller.view.clipsToBounds = true
+        embedViewerChild(controller, safeArea: true)
         player = controller
         if !isAudio { startPlayback() }
     }

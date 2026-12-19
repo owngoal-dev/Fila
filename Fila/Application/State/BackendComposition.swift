@@ -1,4 +1,5 @@
 import FilaBackendKit
+import FilaClient
 import FilaFileOps
 import FilaLog
 import Foundation
@@ -47,14 +48,53 @@ final class AppBackendHost: BackendHost {
     }
 
     var inboxDirectory: String? {
-        if let identifier = Bundle.main.object(forInfoDictionaryKey: "FilaAppGroupIdentifier") as? String,
-           let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier),
+        if LocalFileService.processReach == .container {
+            let local = localDocumentsInbox()
+            drainSharedInbox(into: local)
+            return local
+        }
+        if let group = SharedInbox.containerURL(),
            let inbox = try? SharedInbox.directory(in: group)
         {
             return inbox.path
         }
-        let inbox = NSHomeDirectory() + "/Documents/Inbox"
+        return localDocumentsInbox()
+    }
+
+    @discardableResult
+    func drainSharedInbox() -> Int {
+        guard LocalFileService.processReach == .container else { return 0 }
+        let local = localDocumentsInbox()
+        let moved = drainSharedInbox(into: local)
+        if moved > 0 {
+            FileSession.shared.local.invalidate([local])
+        }
+        return moved
+    }
+
+    private func localDocumentsInbox() -> String {
+        let documents = NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true).first
+            ?? NSHomeDirectory() + "/Documents"
+        let inbox = documents + "/Inbox"
         try? FileManager.default.createDirectory(atPath: inbox, withIntermediateDirectories: true)
         return inbox
+    }
+
+    @discardableResult
+    private func drainSharedInbox(into localPath: String) -> Int {
+        guard let group = SharedInbox.containerURL(),
+              let shared = try? SharedInbox.directory(in: group)
+        else { return 0 }
+        let destination = URL(fileURLWithPath: localPath, isDirectory: true)
+        do {
+            let moved = try SharedInbox.drain(from: shared, into: destination)
+            if moved > 0 {
+                FilaLog.info("moved \(moved) item(s) from shared Inbox into \(localPath)")
+            }
+            return moved
+        } catch {
+            FilaLog.warning("shared Inbox drain failed: \(error)")
+            return 0
+        }
     }
 }

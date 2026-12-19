@@ -1,13 +1,26 @@
 import FilaBackendKit
 import FilaBackendUI
+import FilaFileOps
 import FilaLog
 import FilaProtocol
 import UIKit
 
+private final class SecurityScopeHold {
+    private let urls: [URL]
+
+    init(_ urls: [URL]) {
+        self.urls = urls.filter { $0.startAccessingSecurityScopedResource() }
+    }
+
+    deinit {
+        urls.forEach { $0.stopAccessingSecurityScopedResource() }
+    }
+}
+
 extension RootSplitViewController {
     func follow(_ contexts: Set<UIOpenURLContext>) {
         let files = contexts.map(\.url).filter(\.isFileURL)
-        if !files.isEmpty { importFiles(files) }
+        if !files.isEmpty { enqueueImportFiles(files) }
         for context in contexts where !context.url.isFileURL { follow(context.url) }
     }
 
@@ -129,6 +142,23 @@ extension RootSplitViewController {
 
     // MARK: - File Import
 
+    private func enqueueImportFiles(_ urls: [URL]) {
+        let existing = Set(pendingFileImports.map { $0.standardizedFileURL.path })
+        for url in urls where !existing.contains(url.standardizedFileURL.path) {
+            pendingFileImports.append(url)
+        }
+        pendingFileImportTask?.cancel()
+        pendingFileImportTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard let self, !Task.isCancelled else { return }
+            let batch = pendingFileImports
+            pendingFileImports.removeAll()
+            pendingFileImportTask = nil
+            guard !batch.isEmpty else { return }
+            importFiles(batch)
+        }
+    }
+
     private func importFiles(_ urls: [URL]) {
         Task { @MainActor in
             let session = FileSession.shared
@@ -140,7 +170,9 @@ extension RootSplitViewController {
             let paths = urls.map(\.path)
             let listed = ListFormatter.localizedString(byJoining: names.map { "“\($0)”" })
             let ours = paths.filter(isInsideThisApp)
-            let theirs = paths.filter { !isInsideThisApp($0) }
+            let externalURLs = urls.filter { !isInsideThisApp($0.path) }
+            let theirs = externalURLs.map(\.path)
+            let scopeHold = externalURLs.isEmpty ? nil : SecurityScopeHold(externalURLs)
             let picker = SaveDestinationViewController(
                 directory: URL(fileURLWithPath: session.local.environment.inboxDirectory ?? session.local.rootPath, isDirectory: true),
                 message: theirs.isEmpty
@@ -153,7 +185,9 @@ extension RootSplitViewController {
                     $0.filter { URL(fileURLWithPath: $0).deletingLastPathComponent().resolvingSymlinksInPath().path != home }
                 }
                 let toCopy = incoming(theirs), toMove = incoming(ours)
-                if !toCopy.isEmpty { session.operations.copy(toCopy, to: destination.path) }
+                if !toCopy.isEmpty {
+                    session.operations.copy(toCopy, to: destination.path) { _ = scopeHold }
+                }
                 if !toMove.isEmpty { session.operations.move(toMove, to: destination.path) }
                 self.open(destination.path, select: names.count == 1 ? names[0] : nil)
             }
@@ -168,9 +202,7 @@ extension RootSplitViewController {
 
     private static let handedRoots: [String] = {
         var roots = [NSHomeDirectory()]
-        if let id = Bundle.main.object(forInfoDictionaryKey: "FilaAppGroupIdentifier") as? String,
-           let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id)
-        {
+        if let group = SharedInbox.containerURL() {
             roots.append(group.path)
         }
         return roots.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path + "/" }

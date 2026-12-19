@@ -17,6 +17,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) { shell?.follow(contexts) }
 
+    func sceneWillEnterForeground(_: UIScene) {
+        BackendComposition.host.drainSharedInbox()
+    }
+
     func sceneDidEnterBackground(_: UIScene) {
         FilaLog.info("scene backgrounded")
         shell?.rememberState()

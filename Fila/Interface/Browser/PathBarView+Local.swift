@@ -9,7 +9,7 @@ extension PathBarView {
         var crumbs = [Crumb(title: "@" + UIDevice.current.name, target: "/", icon: folder)]
         var prefix = ""
         if local.rootPath != "/" {
-            let roots = [local.rootPath, URL(fileURLWithPath: local.rootPath).resolvingSymlinksInPath().path]
+            let roots = local.rootAliases
             if let root = roots.first(where: { path == $0 || path.hasPrefix($0 + "/") }) {
                 crumbs = [Crumb(title: local.root.displayName, target: root, icon: folder)]
                 prefix = root

@@ -91,6 +91,21 @@ public class LocalFileBackend: FileBackend {
     public func absolutePath(_ path: ServicePath) -> String { service.absolutePath(path) }
     public func servicePath(forAbsolute absolute: String) -> ServicePath? { service.servicePath(forAbsolute: absolute) }
 
+    /// Every spelling of `rootPath` the system may hand back (e.g. `/var/...` and `/private/var/...`).
+    public var rootAliases: [String] {
+        Self.pathAliases(for: rootPath)
+    }
+
+    nonisolated static func pathAliases(for path: String) -> [String] {
+        var candidates = [path]
+        let urlResolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        if !candidates.contains(urlResolved) { candidates.append(urlResolved) }
+        if let posixResolved = try? FilaPath.resolve(path), !candidates.contains(posixResolved) {
+            candidates.append(posixResolved)
+        }
+        return candidates
+    }
+
     public func service(rootedAt directory: String) -> any FileService {
         LocalFileServiceAdapter(access: access, rootPath: directory, observation: observation)
     }

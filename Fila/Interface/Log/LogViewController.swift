@@ -61,8 +61,8 @@ final class LogViewController: UIViewController {
             collection.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: record)
         }
         content.snp.makeConstraints {
-            $0.top.leading.trailing.equalToSuperview()
-            $0.bottom.equalTo(view.safeAreaLayoutGuide)
+            $0.top.equalToSuperview()
+            $0.leading.trailing.bottom.equalTo(view.safeAreaLayoutGuide)
         }
 
         search.searchResultsUpdater = self

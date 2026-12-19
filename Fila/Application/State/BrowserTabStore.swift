@@ -26,8 +26,7 @@ struct BrowserTab: Codable {
             chain.append(prefix)
         }
         if case .local(.container) = FileSession.shared.hello?.backend {
-            let root = FileSession.shared.local.rootPath
-            let roots = [root, URL(fileURLWithPath: root).resolvingSymlinksInPath().path]
+            let roots = FileSession.shared.local.rootAliases
             if let start = chain.firstIndex(where: roots.contains) { return Array(chain[start...]) }
         }
         return chain
@@ -204,7 +203,7 @@ final class BrowserTabStore {
         }
         if case .local(.container) = FileSession.shared.hello?.backend {
             let root = FileSession.shared.local.rootPath
-            let roots = [root, URL(fileURLWithPath: root).resolvingSymlinksInPath().path]
+            let roots = FileSession.shared.local.rootAliases
             for index in tabs.indices {
                 let path = tabs[index].path
                 if roots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {

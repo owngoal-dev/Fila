@@ -58,7 +58,10 @@ final class ClipboardViewController: TabContentViewController {
         table.delegate = self
         buildDataSource()
         view.addSubview(table)
-        table.snp.makeConstraints { $0.edges.equalToSuperview() }
+        table.snp.makeConstraints {
+            $0.top.bottom.equalToSuperview()
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
+        }
         installModalDoneButton()
     }
 

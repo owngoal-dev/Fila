@@ -19,7 +19,8 @@
             view.addSubview(tableView)
             if #available(iOS 17.0, *) { view.keyboardLayoutGuide.usesBottomSafeArea = false }
             tableView.snp.makeConstraints { make in
-                make.top.leading.trailing.equalToSuperview()
+                make.top.equalToSuperview()
+                make.leading.trailing.equalTo(view.safeAreaLayoutGuide)
                 make.bottom.equalTo(view.keyboardLayoutGuide.snp.top)
             }
         }

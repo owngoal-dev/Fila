@@ -362,8 +362,8 @@ extension UIViewController {
         }
         view.addSubview(label)
         label.snp.makeConstraints {
-            $0.centerY.equalToSuperview()
-            $0.leading.trailing.equalTo(view.readableContentGuide)
+            $0.centerY.equalTo(view.safeAreaLayoutGuide)
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide).inset(FilaUI.Spacing.large)
         }
     }
 
