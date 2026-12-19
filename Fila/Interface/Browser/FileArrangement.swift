@@ -6,6 +6,7 @@ struct FileArrangement: Sendable {
     var showsHidden: Bool
     var sortKey: FileSortKey
     var ascending: Bool
+    var foldersFirst: Bool = true
     var excluded: Set<String> = []
     var revealed: Set<String> = []
 
@@ -19,7 +20,7 @@ struct FileArrangement: Sendable {
     }
 
     private func precedes(_ lhs: FileNode, _ rhs: FileNode) -> Bool {
-        if lhs.isNavigable != rhs.isNavigable { return lhs.isNavigable }
+        if foldersFirst, lhs.isNavigable != rhs.isNavigable { return lhs.isNavigable }
         let order: ComparisonResult = switch sortKey {
         case .name: lhs.name.localizedStandardCompare(rhs.name)
         case .date: compare(lhs.modified, rhs.modified)

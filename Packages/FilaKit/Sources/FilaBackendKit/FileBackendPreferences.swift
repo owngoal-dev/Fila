@@ -20,32 +20,56 @@ public struct FileBackendPreferences: Codable, Equatable, Sendable {
     }
 
     public var favorites: [ServicePath]?
+    public var favoriteNames: [ServicePath: String]
     public var recents: [Visit]
     public var lastDirectory: ServicePath?
     public var sortKey: FileSortKey
     public var sortAscending: Bool
+    public var foldersFirst: Bool
     public var showsHidden: Bool
     public var layout: BrowserLayout
     public var folderLayouts: [ServicePath: BrowserLayout]
 
     public init(
         favorites: [ServicePath]? = nil,
+        favoriteNames: [ServicePath: String] = [:],
         recents: [Visit] = [],
         lastDirectory: ServicePath? = nil,
         sortKey: FileSortKey = .name,
         sortAscending: Bool = true,
+        foldersFirst: Bool = true,
         showsHidden: Bool = false,
         layout: BrowserLayout = .list,
         folderLayouts: [ServicePath: BrowserLayout] = [:],
     ) {
         self.favorites = favorites
+        self.favoriteNames = favoriteNames
         self.recents = recents
         self.lastDirectory = lastDirectory
         self.sortKey = sortKey
         self.sortAscending = sortAscending
+        self.foldersFirst = foldersFirst
         self.showsHidden = showsHidden
         self.layout = layout
         self.folderLayouts = folderLayouts
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case favorites, favoriteNames, recents, lastDirectory, sortKey, sortAscending, foldersFirst, showsHidden, layout, folderLayouts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        favorites = try container.decodeIfPresent([ServicePath].self, forKey: .favorites)
+        favoriteNames = try container.decodeIfPresent([ServicePath: String].self, forKey: .favoriteNames) ?? [:]
+        recents = try container.decodeIfPresent([Visit].self, forKey: .recents) ?? []
+        lastDirectory = try container.decodeIfPresent(ServicePath.self, forKey: .lastDirectory)
+        sortKey = try container.decodeIfPresent(FileSortKey.self, forKey: .sortKey) ?? .name
+        sortAscending = try container.decodeIfPresent(Bool.self, forKey: .sortAscending) ?? true
+        foldersFirst = try container.decodeIfPresent(Bool.self, forKey: .foldersFirst) ?? true
+        showsHidden = try container.decodeIfPresent(Bool.self, forKey: .showsHidden) ?? false
+        layout = try container.decodeIfPresent(BrowserLayout.self, forKey: .layout) ?? .list
+        folderLayouts = try container.decodeIfPresent([ServicePath: BrowserLayout].self, forKey: .folderLayouts) ?? [:]
     }
 
     public static let recentLimit = 40

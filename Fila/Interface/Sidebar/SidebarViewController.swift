@@ -1,3 +1,4 @@
+import AlertController
 import FilaBackendKit
 import FilaBackendUI
 import FilaProtocol
@@ -222,7 +223,18 @@ final class SidebarViewController: UIViewController {
             name = place.title
             let icon = FileActions.isTrash(place.path) && !trashHasItems ? .artwork("trash-empty") : place.icon
             image = FilePresentation.image(for: icon)
-        case let .favorite(path), let .recent(path):
+        case let .favorite(path):
+            let fallback = path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent
+            image = recentItems[path]?.image ?? FilePresentation.image(kind: .directory, name: fallback)
+            if let custom = session.favoriteName(for: path) {
+                name = custom
+            } else if let displayName = recentItems[path]?.name {
+                name = displayName
+                color = .systemBrown
+            } else {
+                name = fallback
+            }
+        case let .recent(path):
             name = path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent
             image = recentItems[path]?.image ?? FilePresentation.image(kind: .directory, name: name)
             if let displayName = recentItems[path]?.name {
@@ -407,16 +419,67 @@ final class SidebarViewController: UIViewController {
 
     private func swipeActions(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         guard case let .favorite(path) = dataSource.itemIdentifier(for: indexPath) else { return nil }
-        return UISwipeActionsConfiguration(actions: [
-            UIContextualAction(style: .destructive, title: String(localized: "Remove")) { [session] _, _, done in
-                session.toggleFavorite(path)
-                done(true)
-            },
-        ])
+        let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove")) { [session] _, _, done in
+            session.toggleFavorite(path)
+            done(true)
+        }
+        let rename = UIContextualAction(style: .normal, title: String(localized: "Rename")) { [weak self] _, _, done in
+            done(true)
+            self?.promptRenameFavorite(path)
+        }
+        rename.backgroundColor = .systemBlue
+        return UISwipeActionsConfiguration(actions: [remove, rename])
+    }
+
+    private func promptRenameFavorite(_ path: String) {
+        let fallback = recentItems[path]?.name ?? (path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent)
+        let current = session.favoriteName(for: path) ?? fallback
+        let alert = AlertInputViewController(
+            title: String.LocalizationValue("Rename Favorite"),
+            message: String.LocalizationValue("Enter a custom display name for this favorite. This does not rename the folder on disk."),
+            placeholder: String.LocalizationValue("Display name"),
+            text: current,
+            doneButtonText: String.LocalizationValue("Save"),
+        ) { [session] text in
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            session.setFavoriteName(trimmed.isEmpty ? nil : trimmed, for: path)
+        }
+        present(alert, animated: true)
     }
 }
 
 extension SidebarViewController: UICollectionViewDelegate {
+    func collectionView(
+        _: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point _: CGPoint,
+    ) -> UIContextMenuConfiguration? {
+        guard case let .favorite(path) = dataSource.itemIdentifier(for: indexPath) else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            var actions: [UIMenuElement] = [
+                UIAction(title: String(localized: "Rename…"), image: UIImage(systemName: "pencil")) { [weak self] _ in
+                    self?.promptRenameFavorite(path)
+                },
+            ]
+            if session.favoriteName(for: path) != nil {
+                actions.append(UIAction(
+                    title: String(localized: "Reset Name"),
+                    image: UIImage(systemName: "arrow.uturn.backward"),
+                ) { [session] _ in
+                    session.setFavoriteName(nil, for: path)
+                })
+            }
+            actions.append(UIAction(
+                title: String(localized: "Remove from Favorites"),
+                image: UIImage(systemName: "star.slash"),
+                attributes: .destructive,
+            ) { [session] _ in
+                session.toggleFavorite(path)
+            })
+            return UIMenu(children: actions)
+        }
+    }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
         if case .header = item {

@@ -90,11 +90,12 @@ enum FilaMenu {
     }
 
     static func favoriteItems(attributes: UIMenuElement.Attributes = [], open: @escaping (String) -> Void) -> UIDeferredMenuElement {
-        folders({ FileSession.shared.favoritePaths }, attributes: attributes, open: open)
+        folders({ FileSession.shared.favoritePaths }, usesFavoriteNames: true, attributes: attributes, open: open)
     }
 
     private static func folders(
         _ paths: @escaping @MainActor () -> [String],
+        usesFavoriteNames: Bool = false,
         attributes: UIMenuElement.Attributes,
         open: @escaping (String) -> Void,
     ) -> UIDeferredMenuElement {
@@ -112,7 +113,8 @@ enum FilaMenu {
                     if let identifier = presentation?.applicationIdentifier, let artwork = SystemCapabilities.applicationArtwork {
                         image = await artwork.icon(for: identifier) ?? image
                     }
-                    let name = presentation?.name ?? (path == "/" ? "/" : (path as NSString).lastPathComponent)
+                    let customName = usesFavoriteNames ? session.favoriteName(for: path) : nil
+                    let name = customName ?? presentation?.name ?? (path == "/" ? "/" : (path as NSString).lastPathComponent)
                     actions.append(UIAction(title: name, subtitle: path, image: image, attributes: attributes) { _ in open(path) })
                 }
                 completion(actions)

@@ -188,9 +188,21 @@ extension FileBrowserViewController {
                 viewPreferenceChanged(relayout: false)
             }
         }
+        let foldersFirst = UIAction(
+            title: String(localized: "Keep Folders on Top"),
+            image: UIImage(systemName: "folder"),
+            attributes: Self.staysOpenWhileToggling,
+            state: session.foldersFirst ? .on : .off,
+        ) { [weak self] _ in
+            guard let self else { return }
+            session.setFoldersFirst(!session.foldersFirst)
+            viewPreferenceChanged(relayout: false)
+            refreshMoreMenu()
+        }
         return [
             UIMenu(options: [.displayInline, .singleSelection], children: keys),
             UIMenu(options: [.displayInline, .singleSelection], children: directions),
+            UIMenu(options: .displayInline, children: [foldersFirst]),
         ]
     }
 

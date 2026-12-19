@@ -214,6 +214,7 @@ final class FileSession {
     var showsHidden: Bool { local.showsHidden }
     var sortKey: FileSortKey { local.sortKey }
     var sortAscending: Bool { local.sortAscending }
+    var foldersFirst: Bool { local.foldersFirst }
     var trashDirectory: String? { hello.map { local.trashDirectory(backend: $0.backend) } }
 
     func setLastDirectory(_ path: String) {
@@ -236,6 +237,17 @@ final class FileSession {
         local.servicePath(forAbsolute: path).map(local.isFavorite) ?? false
     }
 
+    func favoriteName(for path: String) -> String? {
+        local.servicePath(forAbsolute: path).flatMap(local.favoriteName(for:))
+    }
+
+    func setFavoriteName(_ name: String?, for path: String) {
+        if let location = local.servicePath(forAbsolute: path) {
+            record("favorite name") { try local.setFavoriteName(name, for: location) }
+            NotificationCenter.default.post(name: .filaPreferencesChanged, object: nil)
+        }
+    }
+
     func toggleFavorite(_ path: String) {
         if let location = local.servicePath(forAbsolute: path) {
             record("favorite") { try local.setFavorite(location, included: !local.isFavorite(location)) }
@@ -245,6 +257,8 @@ final class FileSession {
     func setShowsHidden(_ shows: Bool) { record("hidden files") { try local.setShowsHidden(shows) } }
 
     func setSort(key: FileSortKey, ascending: Bool) { record("sort") { try local.setSort(key: key, ascending: ascending) } }
+
+    func setFoldersFirst(_ foldersFirst: Bool) { record("folders first") { try local.setFoldersFirst(foldersFirst) } }
 
     func layout(for path: String) -> BrowserLayout {
         local.servicePath(forAbsolute: path).map(local.layout(for:)) ?? .list

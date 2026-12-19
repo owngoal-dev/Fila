@@ -250,7 +250,7 @@ final class TabContainerViewController: UIViewController {
     }
 
     private func capturePreview() {
-        guard settled, transition == nil, let id = installedTabID, let navigation, displayed === navigation,
+        guard transition == nil, let id = installedTabID, let navigation, displayed === navigation,
               let surface = navigation.topViewController?.viewIfLoaded, surface.window != nil else { return }
         let full = surface.bounds.inset(by: surface.safeAreaInsets)
         guard full.width > 0, full.height > 0 else { return }

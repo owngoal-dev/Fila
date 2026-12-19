@@ -16,6 +16,7 @@ final class TabSwitcherViewController: UIViewController {
     private var dataSource: UICollectionViewDiffableDataSource<Int, UUID>!
     private var deferred: UUID?
     private var entering: Set<UUID> = []
+    private var reorderOffset: CGPoint = .zero
 
     private var currentTabID: UUID? { content?.installedTabID ?? store.currentID }
 
@@ -167,14 +168,27 @@ final class TabSwitcherViewController: UIViewController {
     }
 
     @objc private func reorder(_ gesture: UILongPressGestureRecognizer) {
+        let touch = gesture.location(in: collectionView)
         switch gesture.state {
         case .began:
-            if let indexPath = collectionView.indexPathForItem(at: gesture.location(in: collectionView)) {
+            if let indexPath = collectionView.indexPathForItem(at: touch) {
+                if let center = collectionView.layoutAttributesForItem(at: indexPath)?.center {
+                    reorderOffset = CGPoint(x: center.x - touch.x, y: center.y - touch.y)
+                } else {
+                    reorderOffset = .zero
+                }
                 collectionView.beginInteractiveMovementForItem(at: indexPath)
             }
-        case .changed: collectionView.updateInteractiveMovementTargetPosition(gesture.location(in: collectionView))
-        case .ended: collectionView.endInteractiveMovement()
-        default: collectionView.cancelInteractiveMovement()
+        case .changed:
+            collectionView.updateInteractiveMovementTargetPosition(
+                CGPoint(x: touch.x + reorderOffset.x, y: touch.y + reorderOffset.y),
+            )
+        case .ended:
+            reorderOffset = .zero
+            collectionView.endInteractiveMovement()
+        default:
+            reorderOffset = .zero
+            collectionView.cancelInteractiveMovement()
         }
     }
 }
@@ -331,7 +345,7 @@ private final class TabCardCell: UICollectionViewCell {
         UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState]) {
             self.veilView.effect = leaving ? blur : nil
         } completion: { _ in
-            if !leaving { self.veilView.isHidden = true }
+            if !leaving, self.veilView.effect == nil { self.veilView.isHidden = true }
         }
     }
 
