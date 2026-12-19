@@ -152,6 +152,19 @@ final class DaemonFileService: LocalFileAccess, @unchecked Sendable {
         _ = try await send(.cancelJob) { xpc_dictionary_set_uint64($0, FilaWireKey.jobIdentifier, identifier) }
     }
 
+    func listJobs() async throws -> [JobSnapshot] {
+        let reply = try await send(.listJobs) { _ in }
+        guard let array = xpc_dictionary_get_array(reply, FilaWireKey.jobs) else { return [] }
+        var snapshots: [JobSnapshot] = []
+        snapshots.reserveCapacity(xpc_array_get_count(array))
+        for index in 0 ..< xpc_array_get_count(array) {
+            if let snapshot = JobSnapshot(decoding: xpc_array_get_value(array, index)) {
+                snapshots.append(snapshot)
+            }
+        }
+        return snapshots
+    }
+
     func fetchLog(
         since sequence: UInt64,
         level: FilaLog.Level,

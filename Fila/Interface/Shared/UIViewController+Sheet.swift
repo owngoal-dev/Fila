@@ -4,13 +4,13 @@ import Then
 import UIKit
 
 extension UIViewController {
-    func presentAsSheet(_ viewController: UIViewController) {
+    func presentAsSheet(_ viewController: UIViewController, detents: [UISheetPresentationController.Detent] = [.large()]) {
         viewController.modalPresentationStyle = .formSheet
         // Check window's size class: a compact sidebar/sheet on iPad still uses iPad form sheets.
         let window = viewIfLoaded?.window?.traitCollection ?? traitCollection
         if window.horizontalSizeClass == .compact {
             viewController.sheetPresentationController?.do {
-                $0.detents = [.large()]
+                $0.detents = detents
                 $0.prefersGrabberVisible = true
                 $0.prefersScrollingExpandsWhenScrolledToEdge = true
                 $0.prefersEdgeAttachedInCompactHeight = true

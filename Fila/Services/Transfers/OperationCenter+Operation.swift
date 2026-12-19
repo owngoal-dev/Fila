@@ -12,6 +12,18 @@ extension OperationCenter {
             default: false
             }
         }
+
+        init?(jobKind: FilaJobKind) {
+            switch jobKind {
+            case .copy: self = .copy
+            case .move: self = .move
+            case .delete: self = .delete
+            case .compress: self = .compress
+            case .extract: self = .extract
+            case .restore: self = .move
+            case .search: return nil
+            }
+        }
     }
 
     enum Feedback { case automatic, silent, successOnly }
@@ -35,12 +47,13 @@ extension OperationCenter {
     struct Operation: Identifiable {
         var id = UUID()
         let kind: Kind
-        let title: String
-        let subtitle: String
+        var title: String
+        var subtitle: String
         var logSubject: String?
         var state: State
-        let affected: [String]
+        var affected: [String]
         var control: Control?
+        var persistsInDaemon = false
         var undo: Undo?
         var feedback: Feedback = .automatic
         var skippedItems: Int64 = 0
@@ -70,6 +83,22 @@ extension OperationCenter {
         }
 
         var isCancellable: Bool { isRunning && control != nil && !kind.isInstant }
+
+        var isDaemonJob: Bool {
+            if case .job = control { return true }
+            return false
+        }
+
+        /// Condenses long absolute destination paths (such as app containers) to the folder name
+        /// for compact surfaces like the floating panel and system notification banners.
+        var shortSubtitle: String {
+            guard let arrow = subtitle.range(of: " → ") else { return subtitle }
+            let left = String(subtitle[..<arrow.lowerBound])
+            let right = String(subtitle[arrow.upperBound...])
+            guard right.hasPrefix("/"), right != "/" else { return subtitle }
+            let name = (right as NSString).lastPathComponent
+            return name.isEmpty ? subtitle : "\(left) → \(name)"
+        }
     }
 
     static func describeForLog(_ paths: [String], destination: String? = nil) -> String {

@@ -326,8 +326,7 @@ extension FileBrowserViewController {
                   let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
                   url.host?.isEmpty == false else { return }
             let center = session.operations
-            let operationID = center.download(url, into: directory)
-            OperationCoverViewController.present(.operation(operationID, in: center), from: self)
+            center.download(url, into: directory)
         }
     }
 

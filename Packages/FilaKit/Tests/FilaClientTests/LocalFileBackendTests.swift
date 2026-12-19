@@ -178,6 +178,7 @@ private final class RecordingAccess: LocalFileAccess, @unchecked Sendable {
     func extendedAttribute(_ name: String, at path: String) async throws -> Data { try await inner.extendedAttribute(name, at: path) }
     func startJob(_ job: JobRequest) async throws -> UInt64 { try await inner.startJob(job) }
     func cancelJob(_ identifier: UInt64) async throws { try await inner.cancelJob(identifier) }
+    func listJobs() async throws -> [JobSnapshot] { try await inner.listJobs() }
     func fetchLog(since sequence: UInt64, level: FilaLog.Level) async throws -> (records: [FilaLog.Record], dropped: UInt64) { try await inner.fetchLog(since: sequence, level: level) }
     func invalidate() { inner.invalidate() }
 

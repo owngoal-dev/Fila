@@ -104,6 +104,7 @@ public final class DaemonLink: PrivilegedFileAccess, @unchecked Sendable {
     public func extendedAttribute(_ name: String, at path: String) async throws -> Data { try await service().extendedAttribute(name, at: path) }
     public func startJob(_ job: JobRequest) async throws -> UInt64 { try await service().startJob(job) }
     public func cancelJob(_ identifier: UInt64) async throws { try await service().cancelJob(identifier) }
+    public func listJobs() async throws -> [JobSnapshot] { try await service().listJobs() }
 
     public func openTerminal(
         executable: String?,

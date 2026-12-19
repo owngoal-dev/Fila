@@ -19,7 +19,7 @@ final class FileClipboard {
     private var activePaste: Paste?
 
     var isEmpty: Bool { items.isEmpty }
-    var isPasting: Bool { activePaste != nil }
+    var isPasting: Bool { activePaste?.revision == revision }
 
     private init() {}
 
