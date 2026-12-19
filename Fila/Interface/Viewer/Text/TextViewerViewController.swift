@@ -102,7 +102,8 @@ final class TextViewerViewController: TabContentViewController {
         view.addSubview(stack)
         if #available(iOS 17.0, *) { view.keyboardLayoutGuide.usesBottomSafeArea = false }
         stack.snp.makeConstraints {
-            $0.top.leading.trailing.equalToSuperview()
+            $0.top.equalToSuperview()
+            $0.leading.trailing.equalTo(view.safeAreaLayoutGuide)
             $0.bottom.equalTo(view.keyboardLayoutGuide.snp.top)
         }
         if #unavailable(iOS 26.0) {

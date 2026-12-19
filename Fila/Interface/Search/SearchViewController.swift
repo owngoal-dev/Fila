@@ -100,9 +100,9 @@ final class SearchViewController: TabContentViewController {
                 detail: self?.scope == .folder ? nil : FilePresentation.visibleName(hit.directory),
                 image: FilePresentation.image(for: hit.node),
                 highlight: self?.query,
+                showsDisclosure: hit.node.isNavigable,
             )
             cell.showThumbnail(for: hit.path, node: hit.node, session: .shared)
-            cell.accessories = hit.node.isNavigable ? [.disclosureIndicator()] : []
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collection, indexPath, hit in
             collection.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: hit)
