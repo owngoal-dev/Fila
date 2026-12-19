@@ -3,6 +3,7 @@ import Foundation
 public enum PreviewLimits {
     public static let fileByteCount: Int64 = 128 * 1024 * 1024
     public static let textByteCount: Int64 = 32 * 1024 * 1024
+    public static let coreAudioByteCount: Int64 = 512 * 1024 * 1024
     public static let streamingFileByteCount: Int64 = 2 * 1024 * 1024 * 1024
     public static let imagePixelSize = 4096
 

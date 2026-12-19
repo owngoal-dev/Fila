@@ -34,7 +34,12 @@ enum ViewerRegistry {
         case .machO: MachOInspectorViewController(details: details, file: file, link: link)
         case .archive: ArchiveBrowserViewController(details: details, file: file, link: link)
         case .image: ImageViewerViewController(details: details, file: file, gallery: gallery)
-        case .audio: MediaPlayerViewController(details: details, file: file, isAudio: true)
+        case .audio:
+            if FileFormat.isCoreAudio(head: (try? file.read(at: 0, count: 8)) ?? Data(), name: details.path) {
+                CoreAudioPlayerViewController(details: details, file: file)
+            } else {
+                MediaPlayerViewController(details: details, file: file, isAudio: true)
+            }
         case .video: MediaPlayerViewController(details: details, file: file, isAudio: false)
         case .pdf: PDFViewerViewController(details: details, file: file)
         case .document: DocumentViewerViewController(details: details, file: file)
