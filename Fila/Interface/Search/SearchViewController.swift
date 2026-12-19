@@ -29,6 +29,8 @@ final class SearchViewController: TabContentViewController {
     private var hasFooterLayout = false
     private var hasActivatedSearch = false
     private var hasOfferedKeyboard = false
+    private var isSuppressingDismissPop = false
+    private var shouldPopOnDismiss = false
 
     private var collectionView: UICollectionView!
     private var dataSource: UICollectionViewDiffableDataSource<Int, FileSearchResult>!
@@ -139,7 +141,9 @@ final class SearchViewController: TabContentViewController {
         if isMovingFromParent || navigationController?.topViewController !== self
             || isBeingDismissed || navigationController?.isBeingDismissed == true
         {
+            isSuppressingDismissPop = true
             navigationItem.searchController?.isActive = false
+            isSuppressingDismissPop = false
         }
     }
 
@@ -237,7 +241,12 @@ final class SearchViewController: TabContentViewController {
     }
 
     private func filterFolder(_ entries: [FileNode]) {
-        let arrangement = FileArrangement(showsHidden: session.showsHidden, sortKey: session.sortKey, ascending: session.sortAscending)
+        let arrangement = FileArrangement(
+            showsHidden: session.showsHidden,
+            sortKey: session.sortKey,
+            ascending: session.sortAscending,
+            foldersFirst: session.foldersFirst,
+        )
         let matches = query.isEmpty ? [] : entries.filter { $0.name.localizedStandardContains(query) }
         hits = arrangement.arrange(matches).map { FileSearchResult(directory: root, node: $0) }
         apply()
@@ -308,6 +317,16 @@ final class SearchViewController: TabContentViewController {
         updateStatus()
     }
 
+    private func popAfterClosingSearch() {
+        stopSearch()
+        guard let navigation = navigationController,
+              navigation.topViewController === self,
+              navigation.viewControllers.count > 1,
+              !isMovingFromParent,
+              !isBeingDismissed else { return }
+        navigation.popViewController(animated: true)
+    }
+
     private func interruptOtherWalks() {
         for case let other as SearchViewController in navigationController?.viewControllers ?? []
             where other !== self && other.walk != nil && other.scope == .subfolders
@@ -346,6 +365,16 @@ extension SearchViewController: UISearchControllerDelegate {
         hasOfferedKeyboard = true
         DispatchQueue.main.async { searchController.searchBar.becomeFirstResponder() }
     }
+
+    func willDismissSearchController(_: UISearchController) {
+        shouldPopOnDismiss = !isSuppressingDismissPop
+    }
+
+    func didDismissSearchController(_: UISearchController) {
+        guard shouldPopOnDismiss else { return }
+        shouldPopOnDismiss = false
+        popAfterClosingSearch()
+    }
 }
 
 extension SearchViewController: UISearchBarDelegate {
@@ -362,7 +391,12 @@ extension SearchViewController: UISearchBarDelegate {
         start(searchBar.text ?? "")
     }
 
-    func searchBarCancelButtonClicked(_: UISearchBar) { stopSearch() }
+    func searchBarCancelButtonClicked(_: UISearchBar) {
+        stopSearch()
+        if navigationItem.searchController?.isActive != true {
+            popAfterClosingSearch()
+        }
+    }
 }
 
 extension SearchViewController: UICollectionViewDelegate {

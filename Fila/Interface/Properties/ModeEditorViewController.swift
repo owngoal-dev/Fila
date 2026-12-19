@@ -163,7 +163,10 @@ private final class PermissionGroupCell: UITableViewCell {
             $0.axis = .vertical; $0.spacing = FilaUI.Spacing.small
         }
         contentView.addSubview(stack)
-        stack.snp.makeConstraints { $0.edges.equalTo(contentView.layoutMarginsGuide) }
+        stack.snp.makeConstraints {
+            $0.leading.trailing.equalTo(contentView.layoutMarginsGuide)
+            $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.small)
+        }
     }
 
     @available(*, unavailable)

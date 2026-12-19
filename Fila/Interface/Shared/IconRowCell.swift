@@ -83,7 +83,7 @@ final class IconRowCell: UICollectionViewListCell {
 
         textStack.do {
             $0.addArrangedSubview(nameLabel); $0.addArrangedSubview(detailLabel)
-            $0.axis = .vertical; $0.spacing = 1; $0.alignment = .leading
+            $0.axis = .vertical; $0.spacing = 2; $0.alignment = .leading
         }
         rowStack.do {
             $0.addArrangedSubview(iconView); $0.addArrangedSubview(textStack); $0.addArrangedSubview(sizeLabel)
@@ -106,7 +106,10 @@ final class IconRowCell: UICollectionViewListCell {
             $0.height.equalTo(appBadge.snp.width)
             $0.trailing.bottom.equalTo(iconView)
         }
-        rowStack.snp.makeConstraints { $0.edges.equalTo(contentView.layoutMarginsGuide) }
+        rowStack.snp.makeConstraints {
+            $0.leading.trailing.equalTo(contentView.layoutMarginsGuide)
+            $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.small)
+        }
         separatorLayoutGuide.snp.makeConstraints { $0.leading.equalTo(nameLabel) }
         isAccessibilityElement = true
         accessibilityTraits = .button
