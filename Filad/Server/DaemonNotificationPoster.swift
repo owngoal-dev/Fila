@@ -87,7 +87,10 @@ enum DaemonNotificationPoster {
             return
         }
 
-        typealias AddRequestIMP = @convention(c) (AnyObject, Selector, AnyObject, @convention(block) (NSError?) -> Void) -> Void
+        // `@escaping` is mandatory on the ObjC block parameter: `UNUserNotificationCenter`
+        // copies the completion block asynchronously, and a non-escaping `@convention(block)`
+        // trips `_swift_isEscapingClosureAtFileLocation` (SIGTRAP) as soon as `addRequest` returns.
+        typealias AddRequestIMP = @convention(c) (AnyObject, Selector, AnyObject, @escaping @convention(block) (NSError?) -> Void) -> Void
         let addRequest = unsafeBitCast(method_getImplementation(addMethod), to: AddRequestIMP.self)
 
         // Retain `center` until `usernoted` invokes the completion callback, and guard against
@@ -99,7 +102,7 @@ enum DaemonNotificationPoster {
                 FilaLog.warning("background notification timed out for task \(taskIdentifier)")
             }
         }
-        addRequest(centerObject, addSelector, request) { error in
+        let completionBlock: @convention(block) (NSError?) -> Void = { error in
             _ = retainedCenter
             if let error {
                 FilaLog.warning("background notification failed for task \(taskIdentifier): \(error.localizedDescription)")
@@ -108,6 +111,7 @@ enum DaemonNotificationPoster {
             }
             once.fire()
         }
+        addRequest(centerObject, addSelector, request, completionBlock)
     }
 
     private static func composeText(
