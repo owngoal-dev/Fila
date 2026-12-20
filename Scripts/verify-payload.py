@@ -64,6 +64,7 @@ def main():
         "CFBundleVersion": setting("Version.xcconfig", "CURRENT_PROJECT_VERSION"),
         "MinimumOSVersion": setting("Base.xcconfig", "IPHONEOS_DEPLOYMENT_TARGET"),
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
+        "SBAppUsesLocalNotifications": True,
     }
     for key, value in wanted.items():
         if info.get(key) != value:

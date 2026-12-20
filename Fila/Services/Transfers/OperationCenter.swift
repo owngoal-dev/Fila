@@ -273,8 +273,7 @@ final class OperationCenter: ObservableObject {
 
     func trash(
         _ paths: [String],
-        feedback: Feedback = .automatic,
-        started: ((UInt64) -> Void)? = nil,
+        feedback: Feedback = .automatic
     ) async throws -> FilaFailure {
         let identity = UUID()
         var recorded: [String] = []
@@ -291,8 +290,7 @@ final class OperationCenter: ObservableObject {
             kind: .trash,
             subtitle: Self.describe(paths),
             undo: undo,
-            feedback: feedback,
-            started: started,
+            feedback: feedback
         )
     }
 
@@ -309,6 +307,9 @@ final class OperationCenter: ObservableObject {
         let taskID = request.taskID ?? UUID()
         var request = request
         request.taskID = taskID
+        if request.kind.persistsAcrossDisconnect, request.notification == nil {
+            request.notification = TaskNotifications.daemonNotification(for: kind, subtitle: subtitle)
+        }
         let directories = Self.affectedDirectories(sources: request.sources, destination: request.destination)
         startsInFlight += 1
         defer {
@@ -378,13 +379,12 @@ final class OperationCenter: ObservableObject {
         kind: Kind,
         subtitle: String,
         undo: Undo? = nil,
-        feedback: Feedback = .automatic,
-        started: ((UInt64) -> Void)? = nil,
+        feedback: Feedback = .automatic
     ) async throws -> FilaFailure {
         try await withCheckedThrowingContinuation { continuation in
             Task { @MainActor in
                 do {
-                    let identifier = try await startJob(
+                    _ = try await startJob(
                         request,
                         kind: kind,
                         title: kind.runningTitle,
@@ -392,7 +392,6 @@ final class OperationCenter: ObservableObject {
                         undo: undo,
                         feedback: feedback,
                     ) { continuation.resume(returning: $0) }
-                    started?(identifier)
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -529,10 +528,6 @@ final class OperationCenter: ObservableObject {
         changed()
     }
 
-    func operation(forJob identifier: UInt64) -> Operation? {
-        index(ofJob: identifier).map { operations[$0] }
-    }
-
     // MARK: - Events
 
     private func apply(_ update: JobUpdate) {
@@ -589,7 +584,10 @@ final class OperationCenter: ObservableObject {
         session.local.invalidate(finished.affected)
         NotificationCenter.default.post(name: .filaJobFinished, object: finished.affected, userInfo: ["kind": finished.kind.rawValue])
         announce(finished)
-        TaskNotifications.shared.notifyCompletion(of: finished)
+        let daemonNotifies = wasPersistentDaemonJob && session.hello?.isPrivileged == true
+        if !daemonNotifies {
+            TaskNotifications.shared.notifyCompletion(of: finished)
+        }
         changed()
         writeBreadcrumb()
         updateBackgroundTask()

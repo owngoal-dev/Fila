@@ -183,32 +183,58 @@ final class FileActions {
     func putBack(_ paths: [String]) {
         guard !paths.isEmpty else { return }
         presenter?.setEditing(false, animated: true)
-        let cover = jobCover()
         removals?.removalWillStart(paths)
         Task {
             let outcome: Error?
             do {
-                try await session.operations.putBack(trashed: paths) { cover.show(job: $0, in: self.session.operations) }
+                try await session.operations.putBack(trashed: paths)
                 outcome = nil
             } catch { outcome = error }
             removals?.removalDidEnd(paths)
-            cover.settle { [self] in
-                switch outcome {
-                case let failure as FilaFailure where failure.systemError == ENOATTR:
-                    let name = failure.path.map { ($0 as NSString).lastPathComponent } ?? ""
-                    activePresenter?.presentMessage(
-                        String(localized: "Cannot Put Back"),
-                        message: String(localized: "The original location of “\(name)” is unknown. It can only be deleted permanently."),
-                    )
-                case let error?: report(error)
-                case nil: break
+            switch outcome {
+            case let failure as FilaFailure where failure.systemError == ENOATTR:
+                let name = failure.path.map { ($0 as NSString).lastPathComponent } ?? ""
+                let title = String(localized: "Cannot Put Back")
+                let message = String(localized: "The original location of “\(name)” is unknown. It can only be deleted permanently.")
+                if let activePresenter {
+                    activePresenter.presentMessage(title, message: message)
+                } else {
+                    FeedbackAlert.show(title, message: message)
                 }
-                didRemove()
+            case let error?: report(error)
+            case nil: break
             }
+            didRemove()
         }
     }
 
     // MARK: - Delete
+
+    func emptyTrash() {
+        guard Self.backendHasTrash, let trashPath = session.trashDirectory else { return }
+        Task {
+            var paths: [String] = []
+            do {
+                for try await page in DirectoryReader.pages(in: trashPath, session: session) {
+                    for node in page {
+                        let path = trashPath == "/" ? "/" + node.name : trashPath + "/" + node.name
+                        paths.append(path)
+                    }
+                }
+            } catch let failure as FilaFailure where failure.code == .notFound || failure.systemError == ENOENT {
+                paths = []
+            } catch {
+                report(error)
+                return
+            }
+            guard !paths.isEmpty else {
+                session.refreshTrashState()
+                Toast.show(String(localized: "Trash Is Empty"))
+                return
+            }
+            delete(paths, permanently: true)
+        }
+    }
 
     func delete(_ paths: [String], permanently: Bool = false) {
         guard !paths.isEmpty else { return }
@@ -231,37 +257,33 @@ final class FileActions {
         presenter?.setEditing(false, animated: true)
         removals?.removalWillStart(paths)
         Task {
-            let cover = jobCover()
             let result: Result<FilaFailure, Error>
             do {
-                let outcome = try await withSourceLocked {
-                    if useTrash {
-                        return try await session.operations.trash(
-                            paths, feedback: .successOnly,
-                            started: { cover.show(job: $0, in: self.session.operations) },
-                        )
-                    }
-                    return try await session.operations.awaitJob(
+                let outcome: FilaFailure
+                if useTrash {
+                    outcome = try await session.operations.trash(paths, feedback: .successOnly)
+                } else {
+                    outcome = try await session.operations.awaitJob(
                         JobRequest(kind: .delete, sources: paths, useTrash: false),
                         kind: .delete,
                         subtitle: OperationCenter.describe(paths, destination: nil),
-                        feedback: .successOnly,
-                        started: { cover.show(job: $0, in: self.session.operations) },
+                        feedback: .successOnly
                     )
                 }
                 result = .success(outcome)
             } catch { result = .failure(error) }
             removals?.removalDidEnd(paths)
-            cover.settle { [self] in
-                switch result {
-                case let .success(outcome):
-                    if outcome.code == .success { didRemove() }
-                    else if outcome.code != .cancelled { reportDeleteFailure(outcome, paths: paths, useTrash: useTrash) }
-                case let .failure(failure as FilaFailure):
-                    reportDeleteFailure(failure, paths: paths, useTrash: useTrash)
-                case let .failure(error):
-                    report(error)
+            switch result {
+            case let .success(outcome):
+                if outcome.code == .success {
+                    didRemove()
+                } else if outcome.code != .cancelled {
+                    reportDeleteFailure(outcome, paths: paths, useTrash: useTrash)
                 }
+            case let .failure(failure as FilaFailure):
+                reportDeleteFailure(failure, paths: paths, useTrash: useTrash)
+            case let .failure(error):
+                report(error)
             }
         }
     }
@@ -492,8 +514,6 @@ final class FileActions {
         }
         return try await body()
     }
-
-    func jobCover() -> JobCover { JobCover { [weak self] in self?.activePresenter } }
 
     var activePresenter: UIViewController? {
         guard let presenter, presenter.viewIfLoaded?.window != nil,

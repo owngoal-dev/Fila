@@ -24,10 +24,6 @@ final class JobCover {
         )
     }
 
-    func show(job identifier: UInt64, in center: OperationCenter) {
-        if let operation = center.operation(forJob: identifier) { show(.operation(operation.id, in: center)) }
-    }
-
     func settle(_ complete: @escaping () -> Void) {
         guard isShowing else { return complete() }
         pending = complete

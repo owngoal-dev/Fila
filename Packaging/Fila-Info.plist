@@ -41,6 +41,8 @@
 	</dict>
 	<key>FilaAppGroupIdentifier</key>
 	<string>$(APP_GROUP_IDENTIFIER)</string>
+	<key>SBAppUsesLocalNotifications</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

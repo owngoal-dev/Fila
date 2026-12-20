@@ -18,6 +18,7 @@ final class DaemonServer: @unchecked Sendable {
         var jobs: [UInt64: FileJob] = [:]
         var terminals: [UInt64: TerminalProcess] = [:]
         let terminalOwner = UUID().uuidString
+        var isForeground = true
 
         init(connection: xpc_connection_t) { self.connection = connection }
     }
@@ -45,6 +46,7 @@ final class DaemonServer: @unchecked Sendable {
     private var nextTerminalIdentifier: UInt64 = 1
     private var runningJobCount = 0
     private var liveTerminalCount = 0
+    private var pendingNotifications = 0
 
     func start() throws {
         try controlQueue.sync { try startOnControlQueue() }
@@ -238,6 +240,9 @@ final class DaemonServer: @unchecked Sendable {
             }
             xpc_dictionary_set_value(reply, FilaWireKey.jobs, snapshots)
 
+        case .setAppForeground:
+            peer.isForeground = xpc_dictionary_get_bool(message, FilaWireKey.appForeground)
+
         case .fetchLog:
             let request = FilaLog.Record.decodeRequest(message)
             if let level = request.level, level != FilaLog.minimumLevel {
@@ -400,6 +405,24 @@ final class DaemonServer: @unchecked Sendable {
             completedJobs.removeFirst(completedJobs.count - DaemonJobStore.defaultLimit)
         }
         jobStore.record(snapshot)
+        if outcome.code != .cancelled,
+           let notification = persistent.notification,
+           !peers.values.contains(where: \.isForeground)
+        {
+            pendingNotifications += 1
+            DaemonNotificationPoster.post(
+                taskID: persistent.taskID,
+                notification: notification,
+                outcome: outcome,
+                skipped: skipped
+            ) { [weak self] in
+                guard let self else { return }
+                controlQueue.async {
+                    self.pendingNotifications -= 1
+                    self.scheduleIdleExit()
+                }
+            }
+        }
         scheduleIdleExit()
     }
 
@@ -437,7 +460,7 @@ final class DaemonServer: @unchecked Sendable {
         let delay: DispatchTimeInterval = listener == nil ? .seconds(0) : Self.idleExitDelay
         controlQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, idleGeneration == scheduledGeneration,
-                  peers.isEmpty, runningJobCount == 0, liveTerminalCount == 0 else { return }
+                  peers.isEmpty, runningJobCount == 0, liveTerminalCount == 0, pendingNotifications == 0 else { return }
             FilaLog.info("filad idle, exiting")
             exit(EXIT_SUCCESS)
         }

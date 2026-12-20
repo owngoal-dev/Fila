@@ -165,6 +165,12 @@ final class DaemonFileService: LocalFileAccess, @unchecked Sendable {
         return snapshots
     }
 
+    func setAppForeground(_ foreground: Bool) async throws {
+        _ = try await send(.setAppForeground) {
+            xpc_dictionary_set_bool($0, FilaWireKey.appForeground, foreground)
+        }
+    }
+
     func fetchLog(
         since sequence: UInt64,
         level: FilaLog.Level,
@@ -195,11 +201,17 @@ final class DaemonFileService: LocalFileAccess, @unchecked Sendable {
         // Notify before clearing `connection` so no replacement link can race ahead of the loss callback.
         onLinkLost?()
         let retires = locked {
-            guard connectionGeneration == stale && connection === existing else { return false }
+            guard connectionGeneration == stale, connection === existing else { return false }
             connection = nil
             return true
         }
-        if retires { xpc_connection_cancel(existing) }
+        if retires {
+            xpc_connection_cancel(existing)
+        }
+    }
+
+    var hasActiveConnection: Bool {
+        locked { connection != nil }
     }
 
     func isNewest(_ generation: UInt64) -> Bool {

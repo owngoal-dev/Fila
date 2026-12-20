@@ -267,7 +267,8 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
     private func buildRegistrations() {
         listCell = UICollectionView.CellRegistration<IconRowCell, FileNode> { [weak self] cell, _, node in
             guard let self else { return }
-            cell.configure(node, decoration: appFolders[node.name])
+            let density: IconRowCell.Density = AppPreferences.shared.usesCompactLayout ? .compact : .regular
+            cell.configure(node, decoration: appFolders[node.name], density: density)
             cell.showThumbnail(for: path(of: node), node: node, session: session)
             if !isTrash {
                 cell.showProperties { [weak self] in

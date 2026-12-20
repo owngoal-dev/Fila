@@ -18,19 +18,6 @@ final class OperationCoverViewController: UIViewController {
         let snapshot: @MainActor () -> Snapshot?
         let changes: AnyPublisher<Void, Never>
         let cancel: @MainActor () -> Void
-
-        @MainActor
-        static func operation(_ id: UUID, in center: OperationCenter) -> Source {
-            let running = { center.operations.first { $0.id == id && $0.isRunning } }
-            return Source(
-                snapshot: { running().map { Snapshot(title: $0.title, subtitle: $0.subtitle, progress: $0.progress, isCancellable: $0.isCancellable) } },
-                changes: center.$operations.map { _ in }.eraseToAnyPublisher(),
-                cancel: {
-                    guard let operation = running(), operation.isCancellable else { return }
-                    center.cancel(operation)
-                },
-            )
-        }
     }
 
     private let source: Source

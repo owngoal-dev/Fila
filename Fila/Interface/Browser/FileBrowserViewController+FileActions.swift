@@ -74,13 +74,18 @@ extension FileBrowserViewController {
     }
 
     func emptyTrashAction() -> UIAction {
-        UIAction(
+        let disabled = isTrash ? (items.isEmpty || isLoading) : !session.trashHasItems
+        return UIAction(
             title: String(localized: "Empty Trash"),
             image: UIImage(systemName: "trash"),
-            attributes: items.isEmpty || isLoading ? [.destructive, .disabled] : .destructive,
+            attributes: disabled ? [.destructive, .disabled] : .destructive
         ) { [weak self] _ in
             guard let self else { return }
-            delete(items.map(path(of:)), permanently: true)
+            if isTrash {
+                delete(items.map(path(of:)), permanently: true)
+            } else {
+                fileActions.emptyTrash()
+            }
         }
     }
 
@@ -104,6 +109,7 @@ extension FileBrowserViewController {
         ]
         let display: [UIMenuElement] = [
             layoutToggleAction(),
+            compactLayoutToggleAction(),
             hiddenFilesToggleAction(),
             UIMenu(title: String(localized: "Sort By"), image: UIImage(systemName: "arrow.up.arrow.down"), children: sortMenuElements()),
         ]
@@ -122,7 +128,7 @@ extension FileBrowserViewController {
             ) { _ in TransfersViewController.presentAsSheet() })
         }
         tools.append(settingsMenuElement)
-        let destructive: [UIMenuElement] = isTrash ? [emptyTrashAction()] : []
+        let destructive: [UIMenuElement] = (isTrash || FileActions.backendHasTrash) ? [emptyTrashAction()] : []
         return FilaMenu.groups(creation, actions, display, tools, destructive)
     }
 
@@ -135,6 +141,21 @@ extension FileBrowserViewController {
         ) { [weak self] _ in
             guard let self else { return }
             session.setLayout(isList ? .grid : .list, for: directory)
+            viewPreferenceChanged(relayout: true)
+            refreshMoreMenu()
+        }
+    }
+
+    private func compactLayoutToggleAction() -> UIAction {
+        let compact = AppPreferences.shared.usesCompactLayout
+        return UIAction(
+            title: String(localized: "Compact Layout"),
+            image: UIImage(systemName: "rectangle.compress.vertical"),
+            attributes: Self.staysOpenWhileToggling,
+            state: compact ? .on : .off
+        ) { [weak self] _ in
+            guard let self else { return }
+            AppPreferences.shared.usesCompactLayout = !compact
             viewPreferenceChanged(relayout: true)
             refreshMoreMenu()
         }

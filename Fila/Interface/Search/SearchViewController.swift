@@ -16,6 +16,7 @@ final class SearchViewController: TabContentViewController {
     private var searchID = UUID()
     private var renderedQuery: String?
     private var renderedScope: Scope?
+    private var renderedCompactLayout = AppPreferences.shared.usesCompactLayout
     private var hits: [FileSearchResult] = []
     private var walk: Task<Void, Never>?
     private var interruptedQuery: String?
@@ -101,6 +102,7 @@ final class SearchViewController: TabContentViewController {
                 image: FilePresentation.image(for: hit.node),
                 highlight: self?.query,
                 showsDisclosure: hit.node.isNavigable,
+                density: AppPreferences.shared.usesCompactLayout ? .compact : .regular
             )
             cell.showThumbnail(for: hit.path, node: hit.node, session: .shared)
         }
@@ -117,6 +119,12 @@ final class SearchViewController: TabContentViewController {
         dataSource.supplementaryViewProvider = { collection, _, indexPath in
             collection.dequeueConfiguredReusableSupplementary(using: footer, for: indexPath)
         }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(preferencesChanged),
+            name: .filaPreferencesChanged,
+            object: nil
+        )
         search.searchBar.text = initialQuery
         start(initialQuery ?? "")
     }
@@ -252,16 +260,29 @@ final class SearchViewController: TabContentViewController {
         apply()
     }
 
+    @objc private func preferencesChanged() {
+        guard isViewLoaded else { return }
+        let compact = AppPreferences.shared.usesCompactLayout
+        guard renderedCompactLayout != compact else { return }
+        renderedCompactLayout = compact
+        var snapshot = dataSource.snapshot()
+        snapshot.reconfigureItems(snapshot.itemIdentifiers)
+        dataSource.apply(snapshot, animatingDifferences: false, completion: nil)
+        collectionView.setCollectionViewLayout(makeLayout(), animated: false)
+    }
+
     private func apply() {
         var snapshot = NSDiffableDataSourceSnapshot<Int, FileSearchResult>()
         snapshot.appendSections([0])
         snapshot.appendItems(hits)
-        if renderedQuery != query || renderedScope != scope {
+        let compact = AppPreferences.shared.usesCompactLayout
+        if renderedQuery != query || renderedScope != scope || renderedCompactLayout != compact {
             let existing = Set(dataSource.snapshot().itemIdentifiers)
             snapshot.reconfigureItems(hits.filter(existing.contains))
         }
         renderedQuery = query
         renderedScope = scope
+        renderedCompactLayout = compact
         dataSource.apply(snapshot, animatingDifferences: false)
         let showsFooter = footerText != nil
         if showsFooter != hasFooterLayout {
@@ -359,7 +380,7 @@ final class SearchViewController: TabContentViewController {
 }
 
 extension SearchViewController: UISearchControllerDelegate {
-    // Defer focus one turn: becomeFirstResponder() is ignored mid-presentation.
+    /// Defer focus one turn: becomeFirstResponder() is ignored mid-presentation.
     func didPresentSearchController(_ searchController: UISearchController) {
         guard !hasOfferedKeyboard else { return }
         hasOfferedKeyboard = true

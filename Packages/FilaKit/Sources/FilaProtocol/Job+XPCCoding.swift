@@ -2,6 +2,29 @@
     import Foundation
     import XPC
 
+    public extension JobNotification {
+        func encode(into request: xpc_object_t) {
+            xpc_dictionary_set_string(request, FilaWireKey.notificationCompletedTitle, completedTitle)
+            xpc_dictionary_set_string(request, FilaWireKey.notificationSkippedTitle, skippedTitle)
+            xpc_dictionary_set_string(request, FilaWireKey.notificationFailedTitle, failedTitle)
+            xpc_dictionary_set_string(request, FilaWireKey.notificationSubject, subject)
+        }
+
+        init?(decoding request: xpc_object_t) {
+            guard let completed = xpc_dictionary_get_string(request, FilaWireKey.notificationCompletedTitle),
+                  let skipped = xpc_dictionary_get_string(request, FilaWireKey.notificationSkippedTitle),
+                  let failed = xpc_dictionary_get_string(request, FilaWireKey.notificationFailedTitle),
+                  let subject = xpc_dictionary_get_string(request, FilaWireKey.notificationSubject)
+            else { return nil }
+            self.init(
+                completedTitle: String(cString: completed),
+                skippedTitle: String(cString: skipped),
+                failedTitle: String(cString: failed),
+                subject: String(cString: subject)
+            )
+        }
+    }
+
     public extension JobRequest {
         func encode(into request: xpc_object_t) {
             xpc_dictionary_set_uint64(request, FilaWireKey.jobKind, kind.rawValue)
@@ -18,6 +41,7 @@
             xpc_dictionary_set_bool(request, FilaWireKey.overrideGuard, overrideGuard)
             query?.encode(into: request)
             archive?.encode(into: request)
+            notification?.encode(into: request)
         }
 
         init?(decoding request: xpc_object_t) {
@@ -50,6 +74,7 @@
                 overrideGuard: xpc_dictionary_get_bool(request, FilaWireKey.overrideGuard),
                 query: SearchQuery(decoding: request),
                 archive: ArchiveOptions(decoding: request),
+                notification: JobNotification(decoding: request)
             )
         }
     }

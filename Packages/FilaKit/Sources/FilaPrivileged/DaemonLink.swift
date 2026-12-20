@@ -106,6 +106,18 @@ public final class DaemonLink: PrivilegedFileAccess, @unchecked Sendable {
     public func cancelJob(_ identifier: UInt64) async throws { try await service().cancelJob(identifier) }
     public func listJobs() async throws -> [JobSnapshot] { try await service().listJobs() }
 
+    public func setAppForeground(_ foreground: Bool) async throws {
+        if let bound = current() {
+            if bound === daemon, !daemon.hasActiveConnection {
+                return
+            }
+            try await bound.setAppForeground(foreground)
+            return
+        }
+        guard daemon.hasActiveConnection else { return }
+        try await daemon.setAppForeground(foreground)
+    }
+
     public func openTerminal(
         executable: String?,
         package: String?,

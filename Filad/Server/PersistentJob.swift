@@ -11,6 +11,7 @@ final class PersistentJob: @unchecked Sendable {
     let kind: FilaJobKind
     let sources: [String]
     let destination: String?
+    let notification: JobNotification?
     let job: FileJob
 
     private let lock = NSLock()
@@ -24,6 +25,7 @@ final class PersistentJob: @unchecked Sendable {
         kind = request.kind
         sources = request.sources
         destination = request.destination
+        notification = request.notification
         self.job = job
     }
 

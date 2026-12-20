@@ -5,21 +5,66 @@ import XPC
 
 @Suite("JobSnapshot Wire")
 struct JobSnapshotWireTests {
-    @Test("JobRequest preserves taskID across XPC round-trip")
+    @Test("JobRequest preserves taskID and optional notification across XPC round-trip")
     func requestTaskIDRoundTrip() {
         let taskID = UUID()
+        let notification = JobNotification(
+            completedTitle: "Extracted",
+            skippedTitle: "Some Items Were Not Extracted",
+            failedTitle: "Operation Failed",
+            subject: "archive.zip → Documents"
+        )
         let original = JobRequest(
-            kind: .copy,
-            sources: ["/tmp/a", "/tmp/b"],
-            destination: "/tmp/dst",
+            kind: .extract,
+            sources: ["/tmp/archive.zip"],
+            destination: "/tmp/Documents",
             taskID: taskID,
             overwrite: true,
+            notification: notification
         )
         let message = xpc_dictionary_create(nil, nil, 0)
         original.encode(into: message)
         let decoded = JobRequest(decoding: message)
         #expect(decoded == original)
         #expect(decoded?.taskID == taskID)
+        #expect(decoded?.notification == notification)
+    }
+
+    @Test("JobRequest decoding stays backward compatible when notification fields are absent or empty")
+    func requestNotificationBackwardCompatibility() {
+        let legacy = JobRequest(
+            kind: .copy,
+            sources: ["/tmp/a"],
+            destination: "/tmp/dst"
+        )
+        let legacyMessage = xpc_dictionary_create(nil, nil, 0)
+        legacy.encode(into: legacyMessage)
+        let decodedLegacy = JobRequest(decoding: legacyMessage)
+        #expect(decodedLegacy == legacy)
+        #expect(decodedLegacy?.notification == nil)
+
+        let emptySubject = JobNotification(
+            completedTitle: "Copied",
+            skippedTitle: "Some Items Were Not Extracted",
+            failedTitle: "Operation Failed",
+            subject: ""
+        )
+        let withEmptySubject = JobRequest(
+            kind: .copy,
+            sources: ["/tmp/a"],
+            destination: "/tmp/dst",
+            notification: emptySubject
+        )
+        let message = xpc_dictionary_create(nil, nil, 0)
+        withEmptySubject.encode(into: message)
+        #expect(JobRequest(decoding: message)?.notification == emptySubject)
+    }
+
+    @Test("setAppForeground operation wire identity")
+    func setAppForegroundOperation() {
+        #expect(FilaOperation.setAppForeground.rawValue == 23)
+        #expect(FilaOperation.setAppForeground.name == "setAppForeground")
+        #expect(FilaWireKey.appForeground == "foreground")
     }
 
     @Test("JobSnapshot round-trips running with and without progress and completed with failure")

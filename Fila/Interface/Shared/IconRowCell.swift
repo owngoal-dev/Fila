@@ -6,6 +6,11 @@ import Then
 import UIKit
 
 final class IconRowCell: UICollectionViewListCell {
+    enum Density {
+        case regular
+        case compact
+    }
+
     let iconView = UIImageView()
 
     private let linkBadge = UIImageView()
@@ -18,6 +23,11 @@ final class IconRowCell: UICollectionViewListCell {
     private let sizeLabel = UILabel()
     private let textStack = UIStackView()
     private let rowStack = UIStackView()
+    private var density: Density = .regular
+    private var iconSizeConstraint: Constraint?
+    private var badgeSizeConstraints: [Constraint] = []
+    private var verticalInsetTop: Constraint?
+    private var verticalInsetBottom: Constraint?
     private var leadingInset: Constraint?
     private var trailingInset: Constraint?
     private var hasLeadingWhenEditing = false
@@ -42,7 +52,12 @@ final class IconRowCell: UICollectionViewListCell {
 
     deinit { thumbnailTask?.cancel() }
 
-    private static let badgeSize: CGFloat = 12
+    private static let regularBadgeSize: CGFloat = 12
+    private static let compactBadgeSize: CGFloat = 10
+    private static let compactSymbolPointSize: CGFloat = 16
+    private static let compactRowSpacing: CGFloat = 10
+    private static let compactPropertiesWidth: CGFloat = 36
+    private static let compactPropertiesHeight: CGFloat = 32
 
     private func build() {
         iconView.do {
@@ -96,14 +111,17 @@ final class IconRowCell: UICollectionViewListCell {
         contentView.addSubview(rowStack)
         applyContentSizeCategory()
 
-        iconView.snp.makeConstraints { $0.size.equalTo(FilaUI.IconSize.file) }
+        iconView.snp.makeConstraints { iconSizeConstraint = $0.size.equalTo(FilaUI.IconSize.file).constraint }
         linkBadge.snp.makeConstraints {
             // Alias arrow sits in artwork's bottom-left; 2x scale keeps it legible on phone.
             $0.width.height.equalTo(iconView).multipliedBy(2)
             $0.leading.bottom.equalTo(iconView)
         }
         for badge in [favoriteBadge, readOnlyBadge] {
-            badge.snp.makeConstraints { $0.size.equalTo(Self.badgeSize); $0.leading.bottom.equalTo(iconView) }
+            badge.snp.makeConstraints {
+                badgeSizeConstraints.append($0.size.equalTo(Self.regularBadgeSize).constraint)
+                $0.leading.bottom.equalTo(iconView)
+            }
         }
         appBadge.snp.makeConstraints {
             $0.width.equalTo(iconView).multipliedBy(0.55)
@@ -113,7 +131,8 @@ final class IconRowCell: UICollectionViewListCell {
         rowStack.snp.makeConstraints {
             leadingInset = $0.leading.equalTo(contentView.safeAreaLayoutGuide).offset(FilaUI.Spacing.large).constraint
             trailingInset = $0.trailing.equalTo(contentView.safeAreaLayoutGuide).offset(-FilaUI.Spacing.small).constraint
-            $0.top.bottom.equalToSuperview().inset(FilaUI.Spacing.small)
+            verticalInsetTop = $0.top.equalToSuperview().offset(FilaUI.Spacing.small).constraint
+            verticalInsetBottom = $0.bottom.equalToSuperview().offset(-FilaUI.Spacing.small).constraint
         }
         separatorLayoutGuide.snp.makeConstraints { $0.leading.equalTo(nameLabel) }
         isAccessibilityElement = true
@@ -141,6 +160,30 @@ final class IconRowCell: UICollectionViewListCell {
         sizeLabel.textAlignment = stacks ? .natural : .right
     }
 
+    private func applyDensity(_ newDensity: Density) {
+        guard density != newDensity else { return }
+        density = newDensity
+        let isCompact = newDensity == .compact
+        iconSizeConstraint?.update(offset: isCompact ? FilaUI.IconSize.inline : FilaUI.IconSize.file)
+        iconView.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+            pointSize: isCompact ? Self.compactSymbolPointSize : FilaUI.IconSize.inline
+        )
+        let badgeSize = isCompact ? Self.compactBadgeSize : Self.regularBadgeSize
+        for constraint in badgeSizeConstraints {
+            constraint.update(offset: badgeSize)
+        }
+        appBadge.layer.cornerRadius = isCompact ? 3 : 4
+        nameLabel.font = .preferredFont(forTextStyle: isCompact ? .subheadline : .body)
+        let secondaryFont = UIFont.preferredFont(forTextStyle: isCompact ? .caption2 : .footnote)
+        detailLabel.font = secondaryFont
+        sizeLabel.font = secondaryFont
+        textStack.spacing = isCompact ? 1 : 2
+        rowStack.spacing = isCompact ? Self.compactRowSpacing : FilaUI.Spacing.medium
+        let verticalPadding = isCompact ? FilaUI.Spacing.compact : FilaUI.Spacing.small
+        verticalInsetTop?.update(offset: verticalPadding)
+        verticalInsetBottom?.update(offset: -verticalPadding)
+    }
+
     func configure(
         name: String,
         detail: String? = nil,
@@ -149,7 +192,9 @@ final class IconRowCell: UICollectionViewListCell {
         tintColor: UIColor = .secondaryLabel,
         highlight: String? = nil,
         showsDisclosure: Bool = true,
+        density: Density = .regular
     ) {
+        applyDensity(density)
         nameLabel.textColor = nameColor
         let visibleName = FilePresentation.visibleName(name)
         if let highlight, !highlight.isEmpty,
@@ -187,11 +232,26 @@ final class IconRowCell: UICollectionViewListCell {
         }
         let container = UIView()
         container.addSubview(button)
-        button.snp.makeConstraints { $0.edges.equalToSuperview(); $0.size.equalTo(FilaUI.minimumTapTarget) }
+        let reservedWidth: CGFloat
+        if density == .compact {
+            button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(scale: .small), forImageIn: .normal)
+            button.snp.makeConstraints {
+                $0.edges.equalToSuperview()
+                $0.width.equalTo(Self.compactPropertiesWidth)
+                $0.height.equalTo(Self.compactPropertiesHeight)
+            }
+            reservedWidth = Self.compactPropertiesWidth
+        } else {
+            button.snp.makeConstraints {
+                $0.edges.equalToSuperview()
+                $0.size.equalTo(FilaUI.minimumTapTarget)
+            }
+            reservedWidth = FilaUI.minimumTapTarget
+        }
         accessories.insert(.customView(configuration: .init(
             customView: container,
             placement: .trailing(displayed: .whenNotEditing, at: { _ in 0 }),
-            reservedLayoutWidth: .custom(FilaUI.minimumTapTarget),
+            reservedLayoutWidth: .custom(reservedWidth)
         )), at: 1)
         hasTrailingWhenNotEditing = true
         setNeedsUpdateConfiguration()
@@ -231,7 +291,7 @@ final class IconRowCell: UICollectionViewListCell {
         }
     }
 
-    func configure(_ node: FileNode, decoration: FolderDecoration? = nil) {
+    func configure(_ node: FileNode, decoration: FolderDecoration? = nil, density: Density = .regular) {
         let presentation = node.kind == .directory ? decoration : nil
         let name = presentation?.name ?? node.name
         let detail = presentation.map { [$0.detail, node.name].compactMap(\.self).joined(separator: " · ") }
@@ -242,6 +302,7 @@ final class IconRowCell: UICollectionViewListCell {
             detail: FilePresentation.visibleName(detail),
             image: FilePresentation.image(for: node),
             nameColor: presentation == nil ? .label : .systemBrown,
+            density: density
         )
         detailLabel.isHidden = false
         sizeLabel.text = FilePresentation.sizeLabel(for: node)

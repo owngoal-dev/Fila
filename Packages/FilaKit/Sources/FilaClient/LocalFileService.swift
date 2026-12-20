@@ -178,6 +178,8 @@ public final class LocalFileService: LocalFileAccess, @unchecked Sendable {
         }
     }
 
+    public func setAppForeground(_: Bool) async throws {}
+
     public func fetchLog(since _: UInt64, level _: FilaLog.Level) async throws -> (records: [FilaLog.Record], dropped: UInt64) {
         ([], 0)
     }
