@@ -405,12 +405,21 @@ final class PropertiesViewController: TabContentViewController {
         ]
     }
 
+    private var isSandboxed: Bool {
+        FileSession.shared.hello?.backend == .local(reach: .container)
+    }
+
     private func permissionRows() -> [Row] {
         var rows: [Row] = [
             .disclosure(label: String(localized: "Mode"), value: "\(Self.rwx(details.node.mode))  \(String(format: "%04o", details.node.mode & 0o7777))", action: .mode),
-            .disclosure(label: String(localized: "Owner"), value: Self.owner(details.node.ownerID), action: .owner),
-            .disclosure(label: String(localized: "Group"), value: Self.group(details.node.groupID), action: .group),
         ]
+        if isSandboxed {
+            rows.append(.plain(String(localized: "Owner"), Self.owner(details.node.ownerID)))
+            rows.append(.plain(String(localized: "Group"), Self.group(details.node.groupID)))
+        } else {
+            rows.append(.disclosure(label: String(localized: "Owner"), value: Self.owner(details.node.ownerID), action: .owner))
+            rows.append(.disclosure(label: String(localized: "Group"), value: Self.group(details.node.groupID), action: .group))
+        }
         if details.hasAccessControlList { rows.append(.plain(String(localized: "Access Control List"), String(localized: "Present"))) }
         if details.node.kind == .directory { rows.append(.recursive(applyRecursively)) }
         return rows
@@ -419,12 +428,14 @@ final class PropertiesViewController: TabContentViewController {
     private func flagRows() -> [Row] {
         let flags = details.node.systemFlags
         let enabled = FileFlagsEditorViewController.flags.filter { flags & $0.mask != 0 }.map(\.label)
-        var rows: [Row] = [.disclosure(
-            label: String(localized: "Edit Flags"),
-            value: enabled.isEmpty ? String(localized: "None") : enabled.joined(separator: ", "),
-            action: .flags,
-        )]
-        if details.node.kind == .directory { rows.append(.recursive(applyRecursively)) }
+        var rows: [Row] = isSandboxed
+            ? [.plain(String(localized: "Flags"), enabled.isEmpty ? String(localized: "None") : enabled.joined(separator: ", "))]
+            : [.disclosure(
+                label: String(localized: "Edit Flags"),
+                value: enabled.isEmpty ? String(localized: "None") : enabled.joined(separator: ", "),
+                action: .flags,
+            )]
+        if !isSandboxed, details.node.kind == .directory { rows.append(.recursive(applyRecursively)) }
         let system = [(UInt32(SF_IMMUTABLE), "schg"), (UInt32(SF_APPEND), "sappnd"), (UInt32(SF_ARCHIVED), "arch")]
             .compactMap { flags & $0.0 != 0 ? $0.1 : nil }
         if !system.isEmpty { rows.append(.mono(String(localized: "System Flags"), system.joined(separator: ", "))) }

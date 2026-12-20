@@ -163,8 +163,11 @@ extension RootSplitViewController {
         Task { @MainActor in
             let session = FileSession.shared
             await session.ready()
-            if let first = urls.first {
-                self.open(first.deletingLastPathComponent().path, select: first.lastPathComponent)
+            if let first = urls.first, isInsideThisApp(first.path) {
+                let parent = first.deletingLastPathComponent().path
+                if session.local.servicePath(forAbsolute: parent) != nil {
+                    self.open(parent, select: first.lastPathComponent)
+                }
             }
             let names = urls.map(\.lastPathComponent)
             let paths = urls.map(\.path)

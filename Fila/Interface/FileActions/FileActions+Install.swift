@@ -16,6 +16,7 @@ extension FileActions {
             guard SystemCapabilities.runsPrograms else { return nil }
             install = { [self] in promptInstallPackage(path) }
         case "tipa":
+            guard let backend = session.hello?.backend, backend != .local(reach: .container) else { return nil }
             install = { [self] in
                 confirmDestruction(
                     title: String(localized: "Open in TrollStore?"),

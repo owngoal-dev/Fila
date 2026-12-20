@@ -41,6 +41,8 @@
 	</dict>
 	<key>FilaAppGroupIdentifier</key>
 	<string>$(APP_GROUP_IDENTIFIER)</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Fila saves images and videos to your photo library when you choose Save Image or Save Video.</string>
 	<key>SBAppUsesLocalNotifications</key>
 	<true/>
 	<key>UIBackgroundModes</key>

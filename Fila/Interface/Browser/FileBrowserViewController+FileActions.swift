@@ -114,8 +114,9 @@ extension FileBrowserViewController {
             UIMenu(title: String(localized: "Sort By"), image: UIImage(systemName: "arrow.up.arrow.down"), children: sortMenuElements()),
         ]
         let narrow = traitCollection.horizontalSizeClass == .compact
+        let isSandboxed = session.hello?.backend == .local(reach: .container)
         var tools: [UIMenuElement] = []
-        if !narrow {
+        if !narrow, !isSandboxed {
             tools.append(UIAction(title: String(localized: "Go to Path…"), image: UIImage(systemName: "arrow.right.circle")) { [weak self] _ in
                 self?.promptGoToPath()
             })
@@ -195,11 +196,13 @@ extension FileBrowserViewController {
     }
 
     func makeCurrentCrumbMenu() -> UIMenu {
-        UIMenu(children: [
-            UIMenu(options: .displayInline, children: [
-                UIAction(title: String(localized: "Go to Path…")) { [weak self] _ in self?.promptGoToPath() },
-                UIDeferredMenuElement.uncached { [weak self] in $0(self.map { [$0.favoriteToggleAction()] } ?? []) },
-            ]),
+        var top: [UIMenuElement] = []
+        if session.hello?.backend != .local(reach: .container) {
+            top.append(UIAction(title: String(localized: "Go to Path…")) { [weak self] _ in self?.promptGoToPath() })
+        }
+        top.append(UIDeferredMenuElement.uncached { [weak self] in $0(self.map { [$0.favoriteToggleAction()] } ?? []) })
+        return UIMenu(children: [
+            UIMenu(options: .displayInline, children: top),
             UIMenu(options: .displayInline, children: [
                 FilaMenu.favoriteItems { [weak self] in self?.open(directory: $0) },
             ]),
@@ -353,6 +356,7 @@ extension FileBrowserViewController {
 
     @objc private func handleTitleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, navigationController?.topViewController === self,
+              session.hello?.backend != .local(reach: .container),
               let bar = gesture.view else { return }
         let point = gesture.location(in: bar)
         guard ((bar.bounds.width / 4) ..< (bar.bounds.width * 3 / 4)).contains(point.x),

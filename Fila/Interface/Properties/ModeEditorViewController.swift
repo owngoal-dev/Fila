@@ -100,11 +100,14 @@ final class ModeEditorViewController: TabContentViewController {
             case .special: String(localized: "Special")
             }
         }
+        let isSandboxed = FileSession.shared.hello?.backend == .local(reach: .container)
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        snapshot.appendSections([.octal, .permissions, .special])
+        snapshot.appendSections(isSandboxed ? [.octal, .permissions] : [.octal, .permissions, .special])
         snapshot.appendItems([.octal], toSection: .octal)
         snapshot.appendItems((0 ..< 3).map(Item.group), toSection: .permissions)
-        snapshot.appendItems(Self.bits[3].entries.map(Item.bit), toSection: .special)
+        if !isSandboxed {
+            snapshot.appendItems(Self.bits[3].entries.map(Item.bit), toSection: .special)
+        }
         dataSource.applySnapshotUsingReloadData(snapshot)
     }
 
@@ -129,7 +132,8 @@ final class ModeEditorViewController: TabContentViewController {
         ) { [weak self] text in
             guard let self, let value = UInt32(text, radix: 8),
                   (3 ... 4).contains(text.count), value <= 0o7777 else { return }
-            mode = mode_t(value)
+            let mask: mode_t = FileSession.shared.hello?.backend == .local(reach: .container) ? 0o0777 : 0o7777
+            mode = mode_t(value) & mask
             refresh(dataSource.snapshot().itemIdentifiers)
         }
         present(alert, animated: true)

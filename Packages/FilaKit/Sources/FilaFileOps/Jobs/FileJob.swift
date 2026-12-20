@@ -321,7 +321,7 @@ public final class FileJob: @unchecked Sendable {
         guard result == 0 else {
             if isCancelled { throw FilaFailure(code: .cancelled, path: source) }
             let code = Darwin.errno
-            throw FilaFailure(errno: code, path: filaFailsWriting(code) ? target : source)
+            throw FilaFailure(errno: code, path: filaCopyFailurePath(code, source: source, destination: target))
         }
     }
 

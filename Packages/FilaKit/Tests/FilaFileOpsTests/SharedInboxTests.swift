@@ -1,4 +1,6 @@
+import Darwin
 import FilaFileOps
+import FilaProtocol
 import Foundation
 import Testing
 
@@ -104,5 +106,44 @@ struct SharedInboxTests {
         #expect(FileManager.default.fileExists(atPath: shared.appendingPathComponent(".fila-provider-in-flight").path))
         #expect(!FileManager.default.fileExists(atPath: shared.appendingPathComponent("song.m4a").path))
         #expect(try SharedInbox.drain(from: local, into: local) == 0)
+    }
+
+    @Test
+    func `Local inbox uses a writable Documents subfolder and refuses symlinks`() throws {
+        let scratch = Scratch()
+        let documents = URL(fileURLWithPath: scratch.directory("Documents"))
+        let local = try SharedInbox.localDirectory(in: documents)
+        #expect(local.lastPathComponent == SharedInbox.localDirectoryName)
+        #expect(local.lastPathComponent != "Inbox")
+        #expect(FileManager.default.fileExists(atPath: local.path))
+
+        let shared = try SharedInbox.directory(in: URL(fileURLWithPath: scratch.directory("group")))
+        try Data("hello".utf8).write(to: shared.appendingPathComponent("note.txt"))
+        #expect(try SharedInbox.drain(from: shared, into: local) == 1)
+        #expect(try String(contentsOf: local.appendingPathComponent("note.txt"), encoding: .utf8) == "hello")
+
+        let tainted = URL(fileURLWithPath: scratch.directory("tainted-documents"))
+        let outside = scratch.directory("outside")
+        #expect(symlink(outside, tainted.appendingPathComponent(SharedInbox.localDirectoryName).path) == 0)
+        #expect(throws: (any Error).self) { try SharedInbox.localDirectory(in: tainted) }
+    }
+
+    @Test
+    func `Drain reports ENOENT for missing directories and EINVAL for non-directories`() throws {
+        let scratch = Scratch()
+        let existing = try SharedInbox.directory(in: URL(fileURLWithPath: scratch.directory("group")))
+        let missing = URL(fileURLWithPath: scratch.path("does-not-exist"))
+        let missingError = #expect(throws: FilaFailure.self) {
+            try SharedInbox.drain(from: existing, into: missing)
+        }
+        #expect(missingError?.systemError == ENOENT)
+        #expect(missingError?.path == missing.path)
+
+        let regularFile = URL(fileURLWithPath: scratch.file("not-a-dir", contents: "x"))
+        let nonDirError = #expect(throws: FilaFailure.self) {
+            try SharedInbox.drain(from: existing, into: regularFile)
+        }
+        #expect(nonDirError?.systemError == EINVAL)
+        #expect(nonDirError?.path == regularFile.path)
     }
 }

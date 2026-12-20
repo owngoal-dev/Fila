@@ -1,4 +1,5 @@
 import FilaBackendKit
+import FilaClient
 import FilaLog
 import Foundation
 
@@ -43,7 +44,13 @@ final class AppPreferences {
 
     var launchDirectory: String {
         let session = FileSession.shared
-        if case .local(.container) = session.hello?.backend { return session.local.rootPath }
+        if case .local(.container) = session.hello?.backend {
+            switch launchLocation {
+            case .root, .home: return session.local.rootPath
+            case .lastVisited: return session.lastDirectoryPath
+            case let .folder(path): return Self.sandboxSafeDirectory(path, in: session.local)
+            }
+        }
         switch launchLocation {
         case .root: return session.local.rootPath
         case .home: return FileManager.default.fileExists(atPath: "/var/mobile") ? "/var/mobile" : session.local.rootPath
@@ -102,8 +109,40 @@ final class AppPreferences {
     }
 
     var serverRoot: String {
-        get { nonEmpty("serverRoot") ?? Self.defaultServerRoot }
-        set { defaults.set(newValue, forKey: "serverRoot") }
+        get {
+            let local = FileSession.shared.local
+            if let relative = defaults.string(forKey: "serverRootRelative") {
+                if relative.isEmpty { return local.rootPath }
+                if let path = try? ServicePath(relative) { return local.absolutePath(path) }
+            }
+            guard let stored = nonEmpty("serverRoot") else { return Self.defaultServerRoot }
+            if case .local(.container) = FileSession.shared.hello?.backend {
+                return Self.sandboxSafeDirectory(stored, in: local)
+            }
+            return stored
+        }
+        set {
+            let local = FileSession.shared.local
+            if local.rootPath != "/", let relative = local.servicePath(forAbsolute: newValue) {
+                defaults.set(relative.isRoot ? "" : relative.description, forKey: "serverRootRelative")
+            } else {
+                defaults.removeObject(forKey: "serverRootRelative")
+            }
+            defaults.set(newValue, forKey: "serverRoot")
+        }
+    }
+
+    private static func sandboxSafeDirectory(_ path: String, in local: LocalFileBackend) -> String {
+        if local.servicePath(forAbsolute: path) != nil { return path }
+        // Rebase a persisted path whose container UUID rotated on reinstall/re-sign.
+        if let range = path.range(of: "/Documents/") {
+            let suffix = String(path[range.upperBound...])
+            if let relative = try? ServicePath(suffix) {
+                let candidate = local.absolutePath(relative)
+                if FileManager.default.fileExists(atPath: candidate) { return candidate }
+            }
+        }
+        return local.rootPath
     }
 
     private static var defaultServerRoot: String {

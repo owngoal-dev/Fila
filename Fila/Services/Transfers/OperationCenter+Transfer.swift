@@ -27,6 +27,29 @@ extension OperationCenter {
     }
 
     func transfer(
+        _ sources: [FileLocation],
+        intoLocalDirectory directory: String,
+        mode: TransferMode,
+        policy: PublishPolicy,
+    ) async -> TransferOutcome {
+        guard let destinationService = session.local.service(rootedAt: directory) as? any WritableFileService else {
+            return Self.failed(TransferRefusal.destinationNotWritable)
+        }
+        let backends = BackendComposition.fileBackends
+        return await run(
+            names: sources.map { $0.path.name ?? "" },
+            logged: sources.map { "\($0.backend):\($0.path)" },
+            sourceDirectories: [],
+            into: FileLocation(backend: BackendID("local-directory"), path: .root),
+            destinationService: destinationService,
+            destinationDisplayName: (directory as NSString).lastPathComponent,
+            extraAffected: [directory],
+            mode: mode,
+            policy: policy,
+        ) { try await Self.source(for: sources, in: backends) }
+    }
+
+    func transfer(
         localPaths: [String],
         into destination: FileLocation,
         mode: TransferMode,
@@ -71,17 +94,20 @@ extension OperationCenter {
         logged: [String],
         sourceDirectories: [String],
         into destination: FileLocation,
+        destinationService: (any WritableFileService)? = nil,
+        destinationDisplayName: String? = nil,
+        extraAffected: [String] = [],
         mode: TransferMode,
         policy: PublishPolicy,
         source: @escaping @Sendable () async throws -> TransferSource,
     ) async -> TransferOutcome {
         let backends = BackendComposition.fileBackends
         let local = session.local
-        var affected = sourceDirectories
+        var affected = sourceDirectories + extraAffected
         if destination.backend == local.id {
             affected.append(local.absolutePath(destination.path))
         }
-        let destinationName = backends.first { $0.id == destination.backend }.map { backend in
+        let destinationName = destinationDisplayName ?? backends.first { $0.id == destination.backend }.map { backend in
             destination.path.isRoot ? backend.root.displayName : backend.root.displayName + "/" + destination.path.description
         } ?? destination.path.description
         let kind: Kind = mode == .move ? .move : .copy
@@ -98,7 +124,15 @@ extension OperationCenter {
                 whenFinished: { continuation.resume(returning: $0) },
             ) { report in
                 let relay = ProgressRelay(report)
-                let outcome = await Self.execute(source, into: destination, mode: mode, policy: policy, backends: backends, session: self.session) { progress in
+                let outcome = await Self.execute(
+                    source,
+                    into: destination,
+                    destinationService: destinationService,
+                    mode: mode,
+                    policy: policy,
+                    backends: backends,
+                    session: self.session,
+                ) { progress in
                     relay.post(JobProgress(
                         bytesDone: progress.bytesDone,
                         bytesTotal: progress.planning ? 0 : progress.bytesTotal,
@@ -138,20 +172,27 @@ extension OperationCenter {
     private static func execute(
         _ makeSource: () async throws -> TransferSource,
         into destination: FileLocation,
+        destinationService overrideService: (any WritableFileService)? = nil,
         mode: TransferMode,
         policy: PublishPolicy,
         backends: [any FileBackend],
         session: FileSession,
         progress: @escaping @Sendable (TransferProgressReport) -> Void,
     ) async -> TransferOutcome {
-        guard let destinationBackend = backends.first(where: { $0.id == destination.backend }) else {
-            return failed(TransferRefusal.nothingToTransfer)
-        }
+        let destinationService: any WritableFileService
         do {
-            let source = try await makeSource()
-            guard let destinationService = try await destinationBackend.fileService() as? any WritableFileService else {
-                return failed(TransferRefusal.destinationNotWritable)
+            if let overrideService {
+                destinationService = overrideService
+            } else {
+                guard let destinationBackend = backends.first(where: { $0.id == destination.backend }) else {
+                    return failed(TransferRefusal.nothingToTransfer)
+                }
+                guard let writable = try await destinationBackend.fileService() as? any WritableFileService else {
+                    return failed(TransferRefusal.destinationNotWritable)
+                }
+                destinationService = writable
             }
+            let source = try await makeSource()
             let staging = try await session.makeTemporaryDirectory()
             defer { try? FileManager.default.removeItem(at: staging) }
             let request = TransferRequest(

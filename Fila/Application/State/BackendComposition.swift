@@ -49,7 +49,7 @@ final class AppBackendHost: BackendHost {
 
     var inboxDirectory: String? {
         if LocalFileService.processReach == .container {
-            let local = localDocumentsInbox()
+            guard let local = localDocumentsInbox() else { return nil }
             drainSharedInbox(into: local)
             return local
         }
@@ -63,21 +63,27 @@ final class AppBackendHost: BackendHost {
 
     @discardableResult
     func drainSharedInbox() -> Int {
-        guard LocalFileService.processReach == .container else { return 0 }
-        let local = localDocumentsInbox()
+        guard LocalFileService.processReach == .container,
+              let local = localDocumentsInbox()
+        else { return 0 }
         let moved = drainSharedInbox(into: local)
         if moved > 0 {
-            FileSession.shared.local.invalidate([local])
+            let parent = (local as NSString).deletingLastPathComponent
+            FileSession.shared.local.invalidate([local, parent])
         }
         return moved
     }
 
-    private func localDocumentsInbox() -> String {
+    private func localDocumentsInbox() -> String? {
         let documents = NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true).first
             ?? NSHomeDirectory() + "/Documents"
-        let inbox = documents + "/Inbox"
-        try? FileManager.default.createDirectory(atPath: inbox, withIntermediateDirectories: true)
-        return inbox
+        let documentsURL = URL(fileURLWithPath: documents, isDirectory: true)
+        do {
+            return try SharedInbox.localDirectory(in: documentsURL).path
+        } catch {
+            FilaLog.warning("local Inbox unavailable under \(documents): \(error)")
+            return nil
+        }
     }
 
     @discardableResult

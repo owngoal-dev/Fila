@@ -38,7 +38,13 @@ public extension FileOperations {
                 fcopyfile(existing, descriptor, nil, copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR))
             }
             // Owner before mode because chown clears setuid/setgid.
-            try filaCheck(source) { fchown(descriptor, original.st_uid, original.st_gid) }
+            if staged.st_uid != original.st_uid || staged.st_gid != original.st_gid {
+                if geteuid() == 0 {
+                    try filaCheck(source) { fchown(descriptor, original.st_uid, original.st_gid) }
+                } else if fchown(descriptor, original.st_uid, original.st_gid) != 0, errno != EPERM {
+                    throw FilaFailure(errno: errno, path: source)
+                }
+            }
             try filaCheck(source) { fchmod(descriptor, original.st_mode & 0o7777) }
             // Preserve creation time; leave mtime as the save's own time.
             var request = attrlist()
@@ -62,8 +68,12 @@ public extension FileOperations {
         try filaCheck(destination) { renameat(directory, sourceName, directory, destinationName) }
 
         // Restore BSD flags after rename so uchg/schg does not block publication.
-        if let original, original.st_flags != 0 {
-            try filaCheck(destination) { fchflags(descriptor, original.st_flags) }
+        if let original, original.st_flags != 0, original.st_flags != staged.st_flags {
+            if geteuid() == 0 {
+                try filaCheck(destination) { fchflags(descriptor, original.st_flags) }
+            } else if fchflags(descriptor, original.st_flags) != 0, errno != EPERM {
+                throw FilaFailure(errno: errno, path: destination)
+            }
         }
     }
 }

@@ -13,7 +13,10 @@ enum FilaMenu {
         open: @escaping (String) -> Void,
         openLocation: ((BackendLocation) -> Void)?,
     ) -> [UIMenuElement] {
-        groups(sidebar(open: open, openLocation: openLocation), [UIAction(title: String(localized: "Go to Path…")) { _ in goToPath() }])
+        let path: [UIMenuElement] = FileSession.shared.hello?.backend == .local(reach: .container)
+            ? []
+            : [UIAction(title: String(localized: "Go to Path…")) { _ in goToPath() }]
+        return groups(sidebar(open: open, openLocation: openLocation), path)
     }
 
     static func sidebar(

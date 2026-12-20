@@ -39,18 +39,33 @@ public enum SharedInbox {
         return groups.filter { !$0.isEmpty && !$0.contains("$(") }
     }
 
+    /// App-owned folder inside `Documents` for drained Share Sheet arrivals.
+    /// iOS sandbox reserves `Documents/Inbox` as read/unlink-only (denying creation and writes with `EPERM`).
+    public static let localDirectoryName = "Shared Inbox"
+
     public static func directory(in group: URL) throws -> URL {
-        let group = try FilaPath.resolve(group.path)
-        let inbox = URL(fileURLWithPath: group).appendingPathComponent("Inbox", isDirectory: true)
-        let operations = FileOperations(bootstrapRoot: group)
+        try directory(named: "Inbox", in: group, mode: 0o700)
+    }
+
+    public static func localDirectory(in documents: URL) throws -> URL {
+        try directory(named: localDirectoryName, in: documents, mode: 0o755)
+    }
+
+    private static func directory(named name: String, in parent: URL, mode: mode_t) throws -> URL {
+        let parent = try FilaPath.resolve(parent.path)
+        let inbox = URL(fileURLWithPath: parent).appendingPathComponent(name, isDirectory: true)
+        let operations = FileOperations(bootstrapRoot: parent)
         var status = stat()
         if lstat(inbox.path, &status) != 0 {
-            guard errno == ENOENT else { throw FilaFailure(errno: errno) }
-            do { try operations.create(.directory, at: inbox.path, mode: 0o700) }
+            guard errno == ENOENT else { throw FilaFailure(errno: errno, path: inbox.path) }
+            do { try operations.create(.directory, at: inbox.path, mode: mode) }
             catch let error as FilaFailure where error.systemError == EEXIST {}
         }
-        guard lstat(inbox.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else {
-            throw FilaFailure(errno: EINVAL)
+        guard lstat(inbox.path, &status) == 0 else {
+            throw FilaFailure(errno: errno, path: inbox.path)
+        }
+        guard status.st_mode & S_IFMT == S_IFDIR else {
+            throw FilaFailure(errno: EINVAL, path: inbox.path)
         }
         return inbox
     }
@@ -116,10 +131,16 @@ public enum SharedInbox {
     @discardableResult
     public static func drain(from sourceInbox: URL, into destinationInbox: URL) throws -> Int {
         var status = stat()
-        guard lstat(sourceInbox.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else {
+        guard lstat(sourceInbox.path, &status) == 0 else {
+            throw FilaFailure(errno: errno, path: sourceInbox.path)
+        }
+        guard status.st_mode & S_IFMT == S_IFDIR else {
             throw FilaFailure(errno: EINVAL, path: sourceInbox.path)
         }
-        guard lstat(destinationInbox.path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else {
+        guard lstat(destinationInbox.path, &status) == 0 else {
+            throw FilaFailure(errno: errno, path: destinationInbox.path)
+        }
+        guard status.st_mode & S_IFMT == S_IFDIR else {
             throw FilaFailure(errno: EINVAL, path: destinationInbox.path)
         }
         if let resolvedSource = try? FilaPath.resolve(sourceInbox.path),
@@ -194,7 +215,7 @@ public enum SharedInbox {
             }
             let code = errno
             if code == EEXIST { continue }
-            if code == EXDEV {
+            if code == EXDEV || code == ENOTSUP || code == EPERM || code == EACCES {
                 do {
                     _ = try save(source, suggestedName: candidate, in: destinationInbox)
                     if isDirectory {

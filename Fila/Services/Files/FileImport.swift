@@ -29,7 +29,7 @@ enum FileImport {
                 continuation.yield(with: Result {
                     if let error { throw error }
                     guard let url else { throw FilaFailure(errno: EIO) }
-                    var name = suggestedName ?? url.lastPathComponent
+                    var name = SharedInbox.sanitizedName(suggestedName, fallback: url.lastPathComponent)
                     if (name as NSString).pathExtension.isEmpty {
                         let suffix = url.pathExtension.isEmpty ? UTType(identifier)?.preferredFilenameExtension : url.pathExtension
                         if let suffix, !suffix.isEmpty { name += "." + suffix }
@@ -50,10 +50,19 @@ enum FileImport {
     }
 
     private static func copy(_ source: URL, named name: String, into directory: URL) throws -> URL {
-        guard FilaGuard.isComponent(name) else { throw FilaFailure(errno: EINVAL, path: name) }
-        let target = directory.appendingPathComponent(name)
-        try FileOperations(bootstrapRoot: "").copyRegularFile(at: source.path, to: target.path)
-        FilaLog.info("imported \(name) into the workspace")
+        let safeName = SharedInbox.sanitizedName(name, fallback: source.lastPathComponent)
+        guard FilaGuard.isComponent(safeName) else { throw FilaFailure(errno: EINVAL, path: name) }
+        var status = stat()
+        guard lstat(source.path, &status) == 0 else { throw FilaFailure(errno: errno, path: source.path) }
+        let resolved = status.st_mode & S_IFMT == S_IFLNK ? source.resolvingSymlinksInPath() : source
+        guard lstat(resolved.path, &status) == 0 else { throw FilaFailure(errno: errno, path: resolved.path) }
+        let target = directory.appendingPathComponent(safeName)
+        if status.st_mode & S_IFMT == S_IFDIR {
+            try FileManager.default.copyItem(at: resolved, to: target)
+        } else {
+            try FileOperations(bootstrapRoot: "").copyRegularFile(at: resolved.path, to: target.path)
+        }
+        FilaLog.info("imported \(safeName) into the workspace")
         return target
     }
 }

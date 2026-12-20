@@ -60,6 +60,17 @@ struct AtomicReplaceTests {
     }
 
     @Test
+    func `New item defaults omit chown targets when running unprivileged`() {
+        let defaults = AttributeChange.newItemDefaults
+        #expect(defaults.mode == 0o777)
+        if geteuid() == 0 {
+            #expect(defaults.ownerID == 501 && defaults.groupID == 501)
+        } else {
+            #expect(defaults.ownerID == nil && defaults.groupID == nil)
+        }
+    }
+
+    @Test
     func `Saving preserves the original access control list`() throws {
         let target = scratch.file("restricted.txt", contents: "old")
         huntSetACL(target)
