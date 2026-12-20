@@ -2,7 +2,7 @@ import Foundation
 
 /// Stable action identifiers shared across Fila's file, viewer, sidebar, and page menus.
 public enum FileMenuActionID: String, CaseIterable, Hashable, Sendable {
-    // Creation (top of page menus)
+    /// Creation (top of page menus)
     case newMenu
     // Navigation & opening
     case openInNewTab
@@ -17,6 +17,7 @@ public enum FileMenuActionID: String, CaseIterable, Hashable, Sendable {
     case properties
     // View & navigation tools
     case layoutToggle
+    case compactLayoutToggle
     case showsHiddenToggle
     case sortByMenu
     case goToPath
@@ -82,6 +83,7 @@ public enum FileMenuSubject: Hashable, Sendable {
     case browserPage(BrowserPage)
     case viewerPage(ViewerPage)
     case favorite(name: String, hasCustomName: Bool)
+    case trashPlace(name: String)
 
     public struct Item: Hashable, Sendable {
         public var name: String
@@ -127,11 +129,13 @@ public enum FileMenuSubject: Hashable, Sendable {
         public var isTrash: Bool
         public var isCompact: Bool
         public var hasRunningTasks: Bool
+        public var hasTrash: Bool
 
-        public init(isTrash: Bool, isCompact: Bool, hasRunningTasks: Bool) {
+        public init(isTrash: Bool, isCompact: Bool, hasRunningTasks: Bool, hasTrash: Bool = true) {
             self.isTrash = isTrash
             self.isCompact = isCompact
             self.hasRunningTasks = hasRunningTasks
+            self.hasTrash = hasTrash
         }
     }
 
@@ -215,6 +219,11 @@ public enum FileMenuPlanner {
             planViewerPage(viewer)
         case let .favorite(name, hasCustomName):
             planFavorite(name: name, hasCustomName: hasCustomName)
+        case let .trashPlace(name):
+            FileMenuPlan(title: name, groups: [
+                FileMenuGroup([.openInNewTab]),
+                FileMenuGroup([.emptyTrash]),
+            ])
         }
     }
 
@@ -293,14 +302,14 @@ public enum FileMenuPlanner {
         if !page.isTrash { creation.append(.newMenu) }
 
         let folderActions: [FileMenuActionID] = [.select, .favoriteToggle, .openInNewTab]
-        let display: [FileMenuActionID] = [.layoutToggle, .showsHiddenToggle, .sortByMenu]
+        let display: [FileMenuActionID] = [.layoutToggle, .compactLayoutToggle, .showsHiddenToggle, .sortByMenu]
 
         var tools: [FileMenuActionID] = []
         if !page.isCompact { tools.append(.goToPath) }
         if page.hasRunningTasks { tools.append(.tasks) }
         tools.append(.settings)
 
-        let destructive: [FileMenuActionID] = page.isTrash ? [.emptyTrash] : []
+        let destructive: [FileMenuActionID] = (page.isTrash || page.hasTrash) ? [.emptyTrash] : []
 
         return FileMenuPlan(groups: [
             FileMenuGroup(creation),

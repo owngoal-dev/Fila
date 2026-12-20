@@ -40,6 +40,7 @@ public enum FilaOperation: UInt64, Sendable, CaseIterable {
     case closeDirectory = 20
     case removeNode = 21
     case listJobs = 22
+    case setAppForeground = 23
 }
 
 public extension FilaOperation {
@@ -67,6 +68,7 @@ public extension FilaOperation {
         case .mountPoints: "mountPoints"
         case .removeNode: "remove"
         case .listJobs: "listJobs"
+        case .setAppForeground: "setAppForeground"
         }
     }
 }
@@ -201,4 +203,9 @@ public enum FilaWireKey {
     public static let terminalUser = "tuser"
     public static let package = "pkg"
     public static let redirectsScriptInterpreter = "shebang"
+    public static let appForeground = "foreground"
+    public static let notificationCompletedTitle = "ntDone"
+    public static let notificationSkippedTitle = "ntSkip"
+    public static let notificationFailedTitle = "ntFail"
+    public static let notificationSubject = "ntSubj"
 }

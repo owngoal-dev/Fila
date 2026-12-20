@@ -47,6 +47,19 @@
             await #expect(throws: FilaFailure.self) { _ = try await service.hello() }
             #expect(try service.activeConnection().connection !== first.connection)
         }
+
+        @Test
+        func `setAppForeground does not cold-start an unconnected daemon link`() async throws {
+            let link = DaemonLink(daemonIsInstalled: true)
+            try await link.setAppForeground(false)
+            try await link.setAppForeground(true)
+
+            let local = DaemonLink(daemonIsInstalled: false, grace: 0)
+            _ = try? await local.hello()
+            _ = try await local.hello()
+            try await local.setAppForeground(false)
+            try await local.setAppForeground(true)
+        }
     }
 
     private final class LossCount: @unchecked Sendable {

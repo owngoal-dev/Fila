@@ -19,6 +19,25 @@ public enum FilaJobKind: UInt64, Sendable, Codable {
     }
 }
 
+public struct JobNotification: Sendable, Hashable, Codable {
+    public var completedTitle: String
+    public var skippedTitle: String
+    public var failedTitle: String
+    public var subject: String
+
+    public init(
+        completedTitle: String,
+        skippedTitle: String,
+        failedTitle: String,
+        subject: String
+    ) {
+        self.completedTitle = completedTitle
+        self.skippedTitle = skippedTitle
+        self.failedTitle = failedTitle
+        self.subject = subject
+    }
+}
+
 public struct JobRequest: Sendable, Hashable, Codable {
     public var kind: FilaJobKind
     public var sources: [String]
@@ -30,6 +49,7 @@ public struct JobRequest: Sendable, Hashable, Codable {
     public var overrideGuard: Bool
     public var query: SearchQuery?
     public var archive: ArchiveOptions?
+    public var notification: JobNotification?
 
     public init(
         kind: FilaJobKind,
@@ -42,6 +62,7 @@ public struct JobRequest: Sendable, Hashable, Codable {
         overrideGuard: Bool = false,
         query: SearchQuery? = nil,
         archive: ArchiveOptions? = nil,
+        notification: JobNotification? = nil
     ) {
         self.kind = kind
         self.sources = sources
@@ -53,6 +74,7 @@ public struct JobRequest: Sendable, Hashable, Codable {
         self.overrideGuard = overrideGuard
         self.query = query
         self.archive = archive
+        self.notification = notification
     }
 }
 

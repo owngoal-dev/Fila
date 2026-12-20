@@ -57,6 +57,11 @@ final class AppPreferences {
         set { defaults.set(newValue, forKey: "usesTrash") }
     }
 
+    var usesCompactLayout: Bool {
+        get { bool("usesCompactLayout", default: false) }
+        set { defaults.set(newValue, forKey: "usesCompactLayout") }
+    }
+
     var wrapsLines: Bool {
         get { bool("wrapsLines", default: true) }
         set { defaults.set(newValue, forKey: "wrapsLines") }

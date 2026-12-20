@@ -18,12 +18,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) { shell?.follow(contexts) }
 
     func sceneWillEnterForeground(_: UIScene) {
-        BackendComposition.host.drainSharedInbox()
+        AppDelegate.handleAppWillEnterForeground()
     }
 
-    func sceneDidEnterBackground(_: UIScene) {
+    func sceneDidBecomeActive(_: UIScene) {
+        AppDelegate.syncAppForeground(true)
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
         FilaLog.info("scene backgrounded")
         shell?.rememberState()
+        let hasForegroundScene = UIApplication.shared.connectedScenes.contains {
+            $0 !== scene && ($0.activationState == .foregroundActive || $0.activationState == .foregroundInactive)
+        }
+        if !hasForegroundScene {
+            AppDelegate.handleAppDidEnterBackground()
+        }
     }
 
     private var shell: RootSplitViewController? { window?.rootViewController as? RootSplitViewController }

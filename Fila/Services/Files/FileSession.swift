@@ -9,13 +9,17 @@ import Foundation
 final class FileSession {
     static let shared = FileSession()
 
+    static let trashStateChanged = Notification.Name("wiki.qaq.fila.trashStateChanged")
+
     let local: LocalFileBackend
     let link: any LocalFileAccess
     let terminalAccess: (any TerminalAccess)?
     private(set) lazy var operations = OperationCenter(session: self)
     private(set) var hello: LocalHello?
+    private(set) var trashHasItems = false
 
     private var handshake: Task<LocalHello, Never>?
+    private var trashProbe: Task<Void, Never>?
     private let temporaryIdentifier = UUID().uuidString
     private var temporaryPreparation: Task<URL, Error>?
     private var temporaryWorkspace: URL?
@@ -36,6 +40,9 @@ final class FileSession {
         terminalAccess = registry.provider(PrivilegedFileAccess.self)
         do { try local.setRecordsVisits(AppPreferences.shared.recordsRecents) }
         catch { FilaLog.error("history policy not applied: \(error)") }
+        NotificationCenter.default.addObserver(forName: .filaJobFinished, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshTrashState() }
+        }
     }
 
     @discardableResult
@@ -74,8 +81,37 @@ final class FileSession {
         hello = answer
         BrowserTabStore.noteHandshake()
         local.handshakeLanded(answer)
-        if handshake == nil { handshake = Task { answer } }
+        if handshake == nil {
+            handshake = Task { answer }
+        }
+        refreshTrashState()
         return answer
+    }
+
+    func refreshTrashState() {
+        guard let path = trashDirectory else {
+            if trashHasItems {
+                trashHasItems = false
+                NotificationCenter.default.post(name: Self.trashStateChanged, object: nil)
+            }
+            return
+        }
+        trashProbe?.cancel()
+        trashProbe = Task { [weak self] in
+            guard let self else { return }
+            let page = try? await perform(retryOnDisconnect: true) { link in
+                let page = try await link.list(directory: path, cursor: 0)
+                if page.cursor != 0 {
+                    try? await link.closeDirectory(cursor: page.cursor)
+                }
+                return page
+            }
+            guard !Task.isCancelled else { return }
+            let hasItems = page?.entries.isEmpty == false
+            guard hasItems != trashHasItems else { return }
+            trashHasItems = hasItems
+            NotificationCenter.default.post(name: Self.trashStateChanged, object: nil)
+        }
     }
 
     /// `retryOnDisconnect` is for idempotent reads only: `ECONNRESET` may mean the reply was lost after work ran.
@@ -169,7 +205,7 @@ final class FileSession {
         return workspace
     }
 
-    // Swept in-process as the app user, never as root, to avoid TOCTOU symlink redirection.
+    /// Swept in-process as the app user, never as root, to avoid TOCTOU symlink redirection.
     private nonisolated static func removeStaleWorkspaces(_ paths: [String]) async {
         await Task.detached(priority: .utility) {
             let operations = FileOperations(bootstrapRoot: "")

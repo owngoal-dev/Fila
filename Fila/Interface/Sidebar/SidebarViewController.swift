@@ -43,8 +43,6 @@ final class SidebarViewController: UIViewController {
     private var sidebarTask: Task<Void, Never>?
     private var mounts: [MountPoint] = []
     private var mountTask: Task<Void, Never>?
-    private var trashHasItems = false
-    private var trashProbe: Task<Void, Never>?
     private var columnToggle: UIBarButtonItem?
 
     private lazy var settingsItem = UIBarButtonItem.icon(systemName: "gearshape", label: String(localized: "Settings")) { [weak self] in
@@ -65,7 +63,6 @@ final class SidebarViewController: UIViewController {
         openTask?.cancel()
         mountTask?.cancel()
         sidebarTask?.cancel()
-        trashProbe?.cancel()
     }
 
     func setColumnToggle(_ item: UIBarButtonItem?, animated: Bool = false) {
@@ -123,27 +120,26 @@ final class SidebarViewController: UIViewController {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(operationsChanged), name: .filaOperationsChanged, object: nil)
         nc.addObserver(self, selector: #selector(rebuild), name: .filaPreferencesChanged, object: nil)
-        nc.addObserver(self, selector: #selector(probeTrash), name: .filaJobFinished, object: nil)
+        nc.addObserver(self, selector: #selector(trashStateChanged), name: FileSession.trashStateChanged, object: nil)
         nc.addObserver(self, selector: #selector(loadMounts), name: UIApplication.didBecomeActiveNotification, object: nil)
         rebuild()
         Task { [weak self] in
             await FileSession.shared.ready()
             self?.rebuild()
-            self?.probeTrash()
+            self?.session.refreshTrashState()
         }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         loadRecentImages(refresh: true)
-        probeTrash()
+        session.refreshTrashState()
         loadMounts()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         recentImageTask?.cancel()
-        trashProbe?.cancel()
         mountTask?.cancel()
         openTask?.cancel()
     }
@@ -167,25 +163,12 @@ final class SidebarViewController: UIViewController {
 
     @objc private func operationsChanged() { updateBarButtons() }
 
-    @objc private func probeTrash() {
-        guard let path = session.trashDirectory else { return }
-        trashProbe?.cancel()
-        trashProbe = Task { [weak self, session] in
-            let page = try? await session.perform(retryOnDisconnect: true) { link in
-                let page = try await link.list(directory: path, cursor: 0)
-                if page.cursor != 0 { try? await link.closeDirectory(cursor: page.cursor) }
-                return page
-            }
-            guard let self, !Task.isCancelled else { return }
-            let hasItems = page?.entries.isEmpty == false
-            guard hasItems != trashHasItems else { return }
-            trashHasItems = hasItems
-            for item in dataSource.snapshot().itemIdentifiers {
-                guard case let .place(place) = item, FileActions.isTrash(place.path),
-                      let index = dataSource.indexPath(for: item),
-                      let cell = collectionView.cellForItem(at: index) as? IconRowCell else { continue }
-                configure(cell, for: item)
-            }
+    @objc private func trashStateChanged() {
+        for item in dataSource.snapshot().itemIdentifiers {
+            guard case let .place(place) = item, FileActions.isTrash(place.path),
+                  let index = dataSource.indexPath(for: item),
+                  let cell = collectionView.cellForItem(at: index) as? IconRowCell else { continue }
+            configure(cell, for: item)
         }
     }
 
@@ -221,7 +204,7 @@ final class SidebarViewController: UIViewController {
         case .header: return
         case let .place(place):
             name = place.title
-            let icon = FileActions.isTrash(place.path) && !trashHasItems ? .artwork("trash-empty") : place.icon
+            let icon = FileActions.isTrash(place.path) && !session.trashHasItems ? .artwork("trash-empty") : place.icon
             image = FilePresentation.image(for: icon)
         case let .favorite(path):
             let fallback = path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent
@@ -418,17 +401,29 @@ final class SidebarViewController: UIViewController {
     }
 
     private func swipeActions(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard case let .favorite(path) = dataSource.itemIdentifier(for: indexPath) else { return nil }
-        let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove")) { [session] _, _, done in
-            session.toggleFavorite(path)
-            done(true)
+        switch dataSource.itemIdentifier(for: indexPath) {
+        case let .favorite(path):
+            let remove = UIContextualAction(style: .destructive, title: String(localized: "Remove")) { [session] _, _, done in
+                session.toggleFavorite(path)
+                done(true)
+            }
+            let rename = UIContextualAction(style: .normal, title: String(localized: "Rename")) { [weak self] _, _, done in
+                done(true)
+                self?.promptRenameFavorite(path)
+            }
+            rename.backgroundColor = .systemBlue
+            return UISwipeActionsConfiguration(actions: [remove, rename])
+        case let .place(place) where FileActions.isTrash(place.path) && session.trashHasItems:
+            let empty = UIContextualAction(style: .destructive, title: String(localized: "Empty Trash")) { [weak self] _, _, done in
+                done(true)
+                guard let self else { return }
+                FileActions(presenter: self, directory: place.path).emptyTrash()
+            }
+            empty.image = UIImage(systemName: "trash")
+            return UISwipeActionsConfiguration(actions: [empty])
+        default:
+            return nil
         }
-        let rename = UIContextualAction(style: .normal, title: String(localized: "Rename")) { [weak self] _, _, done in
-            done(true)
-            self?.promptRenameFavorite(path)
-        }
-        rename.backgroundColor = .systemBlue
-        return UISwipeActionsConfiguration(actions: [remove, rename])
     }
 
     private func promptRenameFavorite(_ path: String) {
@@ -454,39 +449,63 @@ extension SidebarViewController: UICollectionViewDelegate {
         contextMenuConfigurationForItemAt indexPath: IndexPath,
         point _: CGPoint,
     ) -> UIContextMenuConfiguration? {
-        guard case let .favorite(path) = dataSource.itemIdentifier(for: indexPath) else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            guard let self else { return nil }
-            let fallback = recentItems[path]?.name ?? (path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent)
-            let displayName = session.favoriteName(for: path) ?? fallback
-            let open = [
-                UIAction(title: String(localized: "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
-                    self?.shell?.openInNewTab(path)
-                },
-            ]
-            var editing: [UIMenuElement] = [
-                UIAction(title: String(localized: "Rename…"), image: UIImage(systemName: "pencil")) { [weak self] _ in
-                    self?.promptRenameFavorite(path)
-                },
-            ]
-            if session.favoriteName(for: path) != nil {
-                editing.append(UIAction(
-                    title: String(localized: "Reset Name"),
-                    image: UIImage(systemName: "arrow.uturn.backward"),
-                ) { [session] _ in
-                    session.setFavoriteName(nil, for: path)
-                })
+        switch dataSource.itemIdentifier(for: indexPath) {
+        case let .place(place) where FileActions.isTrash(place.path):
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                guard let self else { return nil }
+                let open = [
+                    UIAction(title: String(localized: "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                        self?.shell?.openInNewTab(place.path)
+                    },
+                ]
+                let destructive = [
+                    UIAction(
+                        title: String(localized: "Empty Trash"),
+                        image: UIImage(systemName: "trash"),
+                        attributes: session.trashHasItems ? .destructive : [.destructive, .disabled]
+                    ) { [weak self] _ in
+                        guard let self else { return }
+                        FileActions(presenter: self, directory: place.path).emptyTrash()
+                    },
+                ]
+                return UIMenu(title: place.title, children: FilaMenu.groups(open, destructive))
             }
-            let destructive: [UIMenuElement] = [
-                UIAction(
-                    title: String(localized: "Remove from Favorites"),
-                    image: UIImage(systemName: "star.slash"),
-                    attributes: .destructive,
-                ) { [session] _ in
-                    session.toggleFavorite(path)
-                },
-            ]
-            return UIMenu(title: displayName, children: FilaMenu.groups(open, editing, destructive))
+        case let .favorite(path):
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                guard let self else { return nil }
+                let fallback = recentItems[path]?.name ?? (path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent)
+                let displayName = session.favoriteName(for: path) ?? fallback
+                let open = [
+                    UIAction(title: String(localized: "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                        self?.shell?.openInNewTab(path)
+                    },
+                ]
+                var editing: [UIMenuElement] = [
+                    UIAction(title: String(localized: "Rename…"), image: UIImage(systemName: "pencil")) { [weak self] _ in
+                        self?.promptRenameFavorite(path)
+                    },
+                ]
+                if session.favoriteName(for: path) != nil {
+                    editing.append(UIAction(
+                        title: String(localized: "Reset Name"),
+                        image: UIImage(systemName: "arrow.uturn.backward")
+                    ) { [session] _ in
+                        session.setFavoriteName(nil, for: path)
+                    })
+                }
+                let destructive: [UIMenuElement] = [
+                    UIAction(
+                        title: String(localized: "Remove from Favorites"),
+                        image: UIImage(systemName: "star.slash"),
+                        attributes: .destructive
+                    ) { [session] _ in
+                        session.toggleFavorite(path)
+                    },
+                ]
+                return UIMenu(title: displayName, children: FilaMenu.groups(open, editing, destructive))
+            }
+        default:
+            return nil
         }
     }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {

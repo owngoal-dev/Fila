@@ -6,6 +6,9 @@ import FilaTerminal
 import UIKit
 
 final class AppDelegate: UIResponder, UIApplicationDelegate {
+    @MainActor private static var backgroundStateTask: UIBackgroundTaskIdentifier = .invalid
+    @MainActor private static var foregroundSyncTask: Task<Void, Never>?
+
     func application(_: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         do { try TerminalTemporaryFiles.cleanup() }
         catch { FilaLog.error("Terminal configuration cleanup failed: \(error)") }
@@ -47,13 +50,48 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func applicationDidReceiveMemoryWarning(_: UIApplication) { FilaLog.warning("memory warning") }
 
     func applicationDidEnterBackground(_: UIApplication) {
-        BackendComposition.fileBackends.forEach { $0.setObservationPaused(true) }
+        Self.handleAppDidEnterBackground()
     }
 
     func applicationWillEnterForeground(_: UIApplication) {
+        Self.handleAppWillEnterForeground()
+    }
+
+    @MainActor
+    static func handleAppWillEnterForeground() {
+        endBackgroundStateTask()
         BackendComposition.host.drainSharedInbox()
         BackendComposition.fileBackends.forEach { $0.setObservationPaused(false) }
         FileSession.shared.operations.reconcileDaemonJobs(failMissingPersistent: true)
+        syncAppForeground(true)
+    }
+
+    @MainActor
+    static func handleAppDidEnterBackground() {
+        BackendComposition.fileBackends.forEach { $0.setObservationPaused(true) }
+        endBackgroundStateTask()
+        backgroundStateTask = UIApplication.shared.beginBackgroundTask(withName: "wiki.qaq.fila.background-state") {
+            Task { @MainActor in endBackgroundStateTask() }
+        }
+        syncAppForeground(false) { endBackgroundStateTask() }
+    }
+
+    @MainActor
+    static func syncAppForeground(_ foreground: Bool, onComplete: (@MainActor () -> Void)? = nil) {
+        let previous = foregroundSyncTask
+        foregroundSyncTask = Task { @MainActor in
+            await previous?.value
+            try? await FileSession.shared.link.setAppForeground(foreground)
+            onComplete?()
+        }
+    }
+
+    @MainActor
+    private static func endBackgroundStateTask() {
+        guard backgroundStateTask != .invalid else { return }
+        let task = backgroundStateTask
+        backgroundStateTask = .invalid
+        UIApplication.shared.endBackgroundTask(task)
     }
 
     func applicationWillTerminate(_: UIApplication) {
@@ -80,7 +118,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         }
     }
 
-    // Detects dpkg replacing the running binary via kqueue link-count drop to zero.
+    /// Detects dpkg replacing the running binary via kqueue link-count drop to zero.
     private static func watchExecutable(_ replaced: @escaping () -> Void) {
         guard let path = Bundle.main.executablePath else { return }
         let descriptor = open(path, O_EVTONLY | O_CLOEXEC)

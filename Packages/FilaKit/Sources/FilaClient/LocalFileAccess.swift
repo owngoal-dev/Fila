@@ -114,6 +114,7 @@ public protocol LocalFileAccess: AnyObject, Sendable {
     func startJob(_ job: JobRequest) async throws -> UInt64
     func cancelJob(_ identifier: UInt64) async throws
     func listJobs() async throws -> [JobSnapshot]
+    func setAppForeground(_ foreground: Bool) async throws
     func fetchLog(since sequence: UInt64, level: FilaLog.Level) async throws -> (records: [FilaLog.Record], dropped: UInt64)
     func invalidate()
 }
@@ -129,4 +130,6 @@ public extension LocalFileAccess {
     func remove(_ path: String, directory: Bool) async throws {
         try await remove(path, directory: directory, overrideGuard: false)
     }
+
+    func setAppForeground(_: Bool) async throws {}
 }

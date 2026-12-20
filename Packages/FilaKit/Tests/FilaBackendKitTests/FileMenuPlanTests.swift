@@ -39,8 +39,12 @@ struct FileMenuPlanTests {
             FileMenuPlanner.plan(subject: .selection(count: 3, isInTrash: false), place: .browser),
             FileMenuPlanner.plan(subject: .selection(count: 2, isInTrash: true), place: .browser),
             FileMenuPlanner.plan(
-                subject: .browserPage(.init(isTrash: false, isCompact: false, hasRunningTasks: true)),
-                place: .browser,
+                subject: .browserPage(.init(isTrash: false, isCompact: false, hasRunningTasks: true, hasTrash: true)),
+                place: .browser
+            ),
+            FileMenuPlanner.plan(
+                subject: .browserPage(.init(isTrash: false, isCompact: false, hasRunningTasks: false, hasTrash: false)),
+                place: .browser
             ),
             FileMenuPlanner.plan(
                 subject: .browserPage(.init(isTrash: true, isCompact: true, hasRunningTasks: false)),
@@ -56,6 +60,7 @@ struct FileMenuPlanTests {
             ),
             FileMenuPlanner.plan(subject: .favorite(name: "Docs", hasCustomName: true), place: .sidebar),
             FileMenuPlanner.plan(subject: .favorite(name: "etc", hasCustomName: false), place: .sidebar),
+            FileMenuPlanner.plan(subject: .trashPlace(name: "Trash"), place: .sidebar),
         ]
         for plan in plans { Self.assertGlobalInvariants(plan) }
     }
@@ -84,16 +89,22 @@ struct FileMenuPlanTests {
     @Test
     func `Browser page menu puts creation first, avoids nested Go submenus, and puts Empty Trash last`() {
         let normal = FileMenuPlanner.plan(
-            subject: .browserPage(.init(isTrash: false, isCompact: false, hasRunningTasks: true)),
-            place: .browser,
+            subject: .browserPage(.init(isTrash: false, isCompact: false, hasRunningTasks: true, hasTrash: true)),
+            place: .browser
         )
-        #expect(normal.outline == "[newMenu >] [select|favoriteToggle|openInNewTab] [layoutToggle|showsHiddenToggle|sortByMenu >] [goToPath|tasks|settings]")
+        #expect(normal.outline == "[newMenu >] [select|favoriteToggle|openInNewTab] [layoutToggle|compactLayoutToggle|showsHiddenToggle|sortByMenu >] [goToPath|tasks|settings] [emptyTrash!]")
+
+        let sandboxed = FileMenuPlanner.plan(
+            subject: .browserPage(.init(isTrash: false, isCompact: false, hasRunningTasks: false, hasTrash: false)),
+            place: .browser
+        )
+        #expect(sandboxed.outline == "[newMenu >] [select|favoriteToggle|openInNewTab] [layoutToggle|compactLayoutToggle|showsHiddenToggle|sortByMenu >] [goToPath|settings]")
 
         let trash = FileMenuPlanner.plan(
             subject: .browserPage(.init(isTrash: true, isCompact: true, hasRunningTasks: false)),
             place: .browser,
         )
-        #expect(trash.outline == "[select|favoriteToggle|openInNewTab] [layoutToggle|showsHiddenToggle|sortByMenu >] [settings] [emptyTrash!]")
+        #expect(trash.outline == "[select|favoriteToggle|openInNewTab] [layoutToggle|compactLayoutToggle|showsHiddenToggle|sortByMenu >] [settings] [emptyTrash!]")
     }
 
     @Test
@@ -113,5 +124,8 @@ struct FileMenuPlanTests {
 
         let plain = FileMenuPlanner.plan(subject: .favorite(name: "Documents", hasCustomName: false), place: .sidebar)
         #expect(plain.outline == "«Documents» [openInNewTab] [rename] [removeFavorite!]")
+
+        let trash = FileMenuPlanner.plan(subject: .trashPlace(name: "Trash"), place: .sidebar)
+        #expect(trash.outline == "«Trash» [openInNewTab] [emptyTrash!]")
     }
 }

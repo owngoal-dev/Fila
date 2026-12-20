@@ -1,4 +1,5 @@
 import FilaLog
+import FilaProtocol
 import Foundation
 import UIKit
 import UserNotifications
@@ -12,6 +13,28 @@ final class TaskNotifications: NSObject {
 
     override private init() {
         super.init()
+    }
+
+    nonisolated static func identifier(for taskID: UUID) -> String {
+        "wiki.qaq.fila.task.\(taskID.uuidString)"
+    }
+
+    static func daemonNotification(for kind: OperationCenter.Kind, subtitle: String) -> JobNotification {
+        JobNotification(
+            completedTitle: kind.completionTitle,
+            skippedTitle: String(localized: "Some Items Were Not Extracted"),
+            failedTitle: String(localized: "Operation Failed"),
+            subject: shortSubtitle(from: subtitle)
+        )
+    }
+
+    private static func shortSubtitle(from subtitle: String) -> String {
+        guard let arrow = subtitle.range(of: " → ") else { return subtitle }
+        let left = String(subtitle[..<arrow.lowerBound])
+        let right = String(subtitle[arrow.upperBound...])
+        guard right.hasPrefix("/"), right != "/" else { return subtitle }
+        let name = (right as NSString).lastPathComponent
+        return name.isEmpty ? subtitle : "\(left) → \(name)"
     }
 
     func configure() {
@@ -58,7 +81,7 @@ final class TaskNotifications: NSObject {
         content.userInfo = [Self.openTasksKey: true]
 
         let request = UNNotificationRequest(
-            identifier: "wiki.qaq.fila.task.\(operation.id.uuidString)",
+            identifier: Self.identifier(for: operation.id),
             content: content,
             trigger: nil,
         )

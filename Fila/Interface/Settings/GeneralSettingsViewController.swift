@@ -7,7 +7,8 @@ import UIKit
 
 final class GeneralSettingsViewController: UITableViewController {
     private enum Section: Int, CaseIterable { case browsing, fileOperations, scripts, presets }
-    private enum BrowsingRow: Int, CaseIterable { case launchLocation, foldersFirst, showsHidden, recordsRecents }
+    private enum BrowsingRow: Int, CaseIterable { case launchLocation, compactLayout, foldersFirst, showsHidden, recordsRecents }
+    private enum FileOperationsRow: Int, CaseIterable { case useTrash, emptyTrash }
 
     private let preferences = AppPreferences.shared
     private let session = FileSession.shared
@@ -31,6 +32,7 @@ final class GeneralSettingsViewController: UITableViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        session.refreshTrashState()
         tableView.reloadWithAnimation()
     }
 
@@ -41,17 +43,26 @@ final class GeneralSettingsViewController: UITableViewController {
         tableView.do {
             $0.rowHeight = UITableView.automaticDimension
             $0.estimatedRowHeight = FilaUI.minimumTapTarget
-            $0.allowsSelection = false
+            $0.allowsSelection = true
+            $0.allowsSelectionDuringEditing = true
             $0.contentInset.bottom = FilaUI.Spacing.settingsTail
         }
         setEditing(true, animated: false)
+        NotificationCenter.default.addObserver(self, selector: #selector(trashStateChanged), name: FileSession.trashStateChanged, object: nil)
     }
 
-    override func numberOfSections(in _: UITableView) -> Int { Section.allCases.count }
+    @objc private func trashStateChanged() {
+        tableView.reloadSections(IndexSet(integer: Section.fileOperations.rawValue), with: .none)
+    }
+
+    override func numberOfSections(in _: UITableView) -> Int {
+        Section.allCases.count
+    }
 
     override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section) {
         case .browsing: BrowsingRow.allCases.count
+        case .fileOperations: FileActions.backendHasTrash ? FileOperationsRow.allCases.count : 1
         case .presets: presets.count
         default: 1
         }
@@ -89,8 +100,13 @@ final class GeneralSettingsViewController: UITableViewController {
     override func tableView(_: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
         if Section(rawValue: indexPath.section) == .browsing, BrowsingRow(rawValue: indexPath.row) == .launchLocation {
+            cell.selectionStyle = .none
             return launchLocationCell(cell)
         }
+        if Section(rawValue: indexPath.section) == .fileOperations, FileOperationsRow(rawValue: indexPath.row) == .emptyTrash {
+            return emptyTrashCell(cell)
+        }
+        cell.selectionStyle = .none
         let title: String
         let enabled: Bool
         let update: (Bool) -> Void
@@ -114,6 +130,10 @@ final class GeneralSettingsViewController: UITableViewController {
             title = String(localized: "Find Script Interpreters")
             enabled = preferences.redirectsScriptInterpreters
             update = { [preferences] in preferences.redirectsScriptInterpreters = $0 }
+        case .browsing where BrowsingRow(rawValue: indexPath.row) == .compactLayout:
+            title = String(localized: "Compact Layout")
+            enabled = preferences.usesCompactLayout
+            update = { [preferences] in preferences.usesCompactLayout = $0 }
         case .browsing where BrowsingRow(rawValue: indexPath.row) == .foldersFirst:
             title = String(localized: "Keep Folders on Top")
             enabled = session.foldersFirst
@@ -138,6 +158,33 @@ final class GeneralSettingsViewController: UITableViewController {
         cell.editingAccessoryView = toggle
         cell.accessoryView = toggle
         return cell
+    }
+
+    private func emptyTrashCell(_ cell: UITableViewCell) -> UITableViewCell {
+        let hasItems = session.trashHasItems
+        var content = cell.defaultContentConfiguration()
+        content.text = String(localized: "Empty Trash")
+        content.textProperties.color = hasItems ? .systemRed : .tertiaryLabel
+        content.textProperties.numberOfLines = 0
+        cell.contentConfiguration = content
+        cell.selectionStyle = hasItems ? .default : .none
+        cell.accessibilityTraits = hasItems ? .button : [.button, .notEnabled]
+        return cell
+    }
+
+    override func tableView(_: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
+        guard Section(rawValue: indexPath.section) == .fileOperations,
+              FileOperationsRow(rawValue: indexPath.row) == .emptyTrash,
+              session.trashHasItems else { return nil }
+        return indexPath
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard Section(rawValue: indexPath.section) == .fileOperations,
+              FileOperationsRow(rawValue: indexPath.row) == .emptyTrash,
+              let trashPath = session.trashDirectory else { return }
+        FileActions(presenter: self, directory: trashPath).emptyTrash()
     }
 
     private func launchLocationCell(_ cell: UITableViewCell) -> UITableViewCell {

@@ -44,7 +44,7 @@ extension OperationCenter {
         return found
     }
 
-    func putBack(trashed paths: [String], started: ((UInt64) -> Void)? = nil) async throws {
+    func putBack(trashed paths: [String]) async throws {
         var firstFailure: Error?
         for path in paths {
             do {
@@ -52,7 +52,7 @@ extension OperationCenter {
                 guard let origin = String(data: data, encoding: .utf8), origin.hasPrefix("/") else {
                     throw FilaFailure(code: .operationFailed, systemError: ENOATTR, path: path)
                 }
-                try await restore(path, to: origin, started: started)
+                try await restore(path, to: origin)
             } catch let failure as FilaFailure where failure.code == .cancelled {
                 throw firstFailure ?? failure
             } catch {
@@ -62,13 +62,12 @@ extension OperationCenter {
         if let firstFailure { throw firstFailure }
     }
 
-    private func restore(_ path: String, to original: String, identity: UUID? = nil, started: ((UInt64) -> Void)? = nil) async throws {
+    private func restore(_ path: String, to original: String, identity: UUID? = nil) async throws {
         let outcome = try await awaitJob(
             JobRequest(kind: .restore, sources: [path], destination: (original as NSString).deletingLastPathComponent, trashID: identity),
             kind: .move,
             subtitle: Self.describe([path], destination: original),
-            feedback: .silent,
-            started: started,
+            feedback: .silent
         )
         guard outcome.code == .success else { throw outcome }
     }
