@@ -6,13 +6,19 @@ import Then
 import UIKit
 
 final class GeneralSettingsViewController: UITableViewController {
-    private enum Section: Int, CaseIterable { case browsing, fileOperations, scripts, presets }
+    private enum Section { case browsing, fileOperations, scripts, presets }
     private enum BrowsingRow: Int, CaseIterable { case launchLocation, compactLayout, foldersFirst, showsHidden, recordsRecents }
     private enum FileOperationsRow: Int, CaseIterable { case useTrash, emptyTrash }
 
     private let preferences = AppPreferences.shared
     private let session = FileSession.shared
     private var presets = GeneralSettingsViewController.offeredPresets()
+    private var sections: [Section] {
+        var result: [Section] = [.browsing, .fileOperations]
+        if SystemCapabilities.runsPrograms { result.append(.scripts) }
+        result.append(.presets)
+        return result
+    }
 
     private static func offeredPresets() -> [LocalPreset] {
         let local = FileSession.shared.local
@@ -52,34 +58,34 @@ final class GeneralSettingsViewController: UITableViewController {
     }
 
     @objc private func trashStateChanged() {
-        tableView.reloadSections(IndexSet(integer: Section.fileOperations.rawValue), with: .none)
+        guard let index = sections.firstIndex(of: .fileOperations) else { return }
+        tableView.reloadSections(IndexSet(integer: index), with: .none)
     }
 
     override func numberOfSections(in _: UITableView) -> Int {
-        Section.allCases.count
+        sections.count
     }
 
     override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
-        switch Section(rawValue: section) {
+        switch sections[section] {
         case .browsing: BrowsingRow.allCases.count
         case .fileOperations: FileActions.backendHasTrash ? FileOperationsRow.allCases.count : 1
         case .presets: presets.count
-        default: 1
+        case .scripts: 1
         }
     }
 
     override func tableView(_: UITableView, titleForHeaderInSection section: Int) -> String? {
-        switch Section(rawValue: section) {
+        switch sections[section] {
         case .browsing: String(localized: "Browsing")
         case .fileOperations: String(localized: "File Operations")
         case .scripts: String(localized: "Scripts")
         case .presets: String(localized: "Places")
-        case nil: nil
         }
     }
 
     override func tableView(_: UITableView, titleForFooterInSection section: Int) -> String? {
-        switch Section(rawValue: section) {
+        switch sections[section] {
         case .browsing:
             String(localized: "Turning off Remember Recents also deletes the history already recorded.")
         case .fileOperations:
@@ -93,17 +99,17 @@ final class GeneralSettingsViewController: UITableViewController {
             String(localized: "Fila finds the program a script needs if it isn't in the usual place. Turn this off to run scripts exactly as written.")
         case .presets:
             String(localized: "Drag to reorder. Turn off a place to hide it.")
-        case nil: nil
         }
     }
 
     override func tableView(_: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-        if Section(rawValue: indexPath.section) == .browsing, BrowsingRow(rawValue: indexPath.row) == .launchLocation {
+        let section = sections[indexPath.section]
+        if section == .browsing, BrowsingRow(rawValue: indexPath.row) == .launchLocation {
             cell.selectionStyle = .none
             return launchLocationCell(cell)
         }
-        if Section(rawValue: indexPath.section) == .fileOperations, FileOperationsRow(rawValue: indexPath.row) == .emptyTrash {
+        if section == .fileOperations, FileOperationsRow(rawValue: indexPath.row) == .emptyTrash {
             return emptyTrashCell(cell)
         }
         cell.selectionStyle = .none
@@ -111,7 +117,7 @@ final class GeneralSettingsViewController: UITableViewController {
         let enabled: Bool
         let update: (Bool) -> Void
         var available = true
-        switch Section(rawValue: indexPath.section) {
+        switch section {
         case .presets:
             let preset = presets[indexPath.row]
             title = name(of: preset)
@@ -173,7 +179,7 @@ final class GeneralSettingsViewController: UITableViewController {
     }
 
     override func tableView(_: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
-        guard Section(rawValue: indexPath.section) == .fileOperations,
+        guard sections[indexPath.section] == .fileOperations,
               FileOperationsRow(rawValue: indexPath.row) == .emptyTrash,
               session.trashHasItems else { return nil }
         return indexPath
@@ -181,7 +187,7 @@ final class GeneralSettingsViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard Section(rawValue: indexPath.section) == .fileOperations,
+        guard sections[indexPath.section] == .fileOperations,
               FileOperationsRow(rawValue: indexPath.row) == .emptyTrash,
               let trashPath = session.trashDirectory else { return }
         FileActions(presenter: self, directory: trashPath).emptyTrash()
@@ -194,7 +200,8 @@ final class GeneralSettingsViewController: UITableViewController {
         content.textProperties.numberOfLines = 0
         cell.contentConfiguration = content
 
-        let selected = preferences.launchLocation
+        let isSandboxed = session.hello?.backend == .local(reach: .container)
+        let selected: LaunchLocation = isSandboxed && preferences.launchLocation == .root ? .home : preferences.launchLocation
         let button = UIButton(type: .system).then {
             $0.setTitle(Self.name(of: selected), for: .normal)
             $0.titleLabel?.font = .preferredFont(forTextStyle: .body)
@@ -207,7 +214,8 @@ final class GeneralSettingsViewController: UITableViewController {
             self?.preferences.launchLocation = location
             self?.tableView.reloadWithAnimation()
         }
-        let fixed: [UIMenuElement] = [LaunchLocation.root, .home, .lastVisited].map { location in
+        let choices: [LaunchLocation] = isSandboxed ? [.home, .lastVisited] : [.root, .home, .lastVisited]
+        let fixed: [UIMenuElement] = choices.map { location in
             UIAction(title: Self.name(of: location), state: selected == location ? .on : .off) { _ in choose(location) }
         }
         button.menu = UIMenu(children: FilaMenu.groups(fixed, FilaMenu.collections { choose(.folder($0)) }))
@@ -229,7 +237,7 @@ final class GeneralSettingsViewController: UITableViewController {
 
     override func tableView(_: UITableView, editingStyleForRowAt _: IndexPath) -> UITableViewCell.EditingStyle { .none }
     override func tableView(_: UITableView, shouldIndentWhileEditingRowAt _: IndexPath) -> Bool { false }
-    override func tableView(_: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool { indexPath.section == Section.presets.rawValue }
+    override func tableView(_: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool { sections[indexPath.section] == .presets }
 
     override func tableView(_: UITableView, targetIndexPathForMoveFromRowAt source: IndexPath, toProposedIndexPath proposed: IndexPath) -> IndexPath {
         proposed.section == source.section

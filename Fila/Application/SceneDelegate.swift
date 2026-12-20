@@ -22,6 +22,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_: UIScene) {
+        BackendComposition.host.drainSharedInbox()
         AppDelegate.syncAppForeground(true)
     }
 

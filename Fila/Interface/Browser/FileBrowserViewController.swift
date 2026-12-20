@@ -465,10 +465,12 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
         }
         if let volume {
             let showVolume: () -> Void = { [weak self] in
-                self?.presentAsSheet(UINavigationController(
-                    rootViewController: FileSystemPropertiesViewController(volume: volume) { [weak self] in
-                        self?.open(directory: $0)
-                    },
+                guard let self else { return }
+                let openMount: ((String) -> Void)? = session.hello?.backend == .local(reach: .container)
+                    ? nil
+                    : { [weak self] in self?.open(directory: $0) }
+                presentAsSheet(UINavigationController(
+                    rootViewController: FileSystemPropertiesViewController(volume: volume, openMountPoint: openMount),
                 ))
             }
             facts.append(BrowserFooterView.Fact(text: FilePresentation.byteLabel(volume.availableByteCount), action: showVolume))

@@ -275,6 +275,89 @@
           }
         }
       }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "comment" : "Privacy - Photo Library Additions Usage Description",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحفظ Fila الصور ومقاطع الفيديو في مكتبة الصور عند اختيار حفظ الصورة أو حفظ الفيديو."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila sichert Bilder und Videos in deiner Fotomediathek, wenn du „Bild sichern“ oder „Video sichern“ wählst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila saves images and videos to your photo library when you choose Save Image or Save Video."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila guarda imágenes y videos en tu fototeca cuando seleccionas Guardar imagen o Guardar video."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila enregistre des images et des vidéos dans votre photothèque lorsque vous choisissez Enregistrer l’image ou Enregistrer la vidéo."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila salva immagini e video nella tua libreria foto quando scegli Salva immagine o Salva video."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「画像を保存」または「ビデオを保存」を選択すると、Fila が写真ライブラリに画像やビデオを保存します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미지 저장 또는 비디오 저장을 선택하면 Fila가 사진 보관함에 이미지와 비디오를 저장합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Fila salva imagens e vídeos na sua fototeca quando você escolhe Salvar Imagem ou Salvar Vídeo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila сохраняет изображения и видео в вашу медиатеку, когда вы выбираете «Сохранить изображение» или «Сохранить видео»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fila lưu hình ảnh và video vào thư viện ảnh của bạn khi bạn chọn Lưu hình ảnh hoặc Lưu video."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当你选择“存储图像”或“存储视频”时，Fila 会将图像和视频保存到照片图库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當你選擇「儲存影像」或「儲存影片」時，Fila 會將影像與影片儲存至照片圖庫。"
+          }
+        }
+      }
     }
   },
   "version" : "1.3"

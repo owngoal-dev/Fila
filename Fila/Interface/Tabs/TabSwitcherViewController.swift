@@ -106,6 +106,7 @@ final class TabSwitcherViewController: UIViewController {
         } openLocation: { [weak self] in
             self?.shell?.openInNewTab(location: $0)
         }
+        guard FileSession.shared.hello?.backend != .local(reach: .container) else { return destinations }
         let path = UIAction(title: String(localized: "Go to Path…")) { [weak self] _ in
             guard let self else { return }
             promptForPath(initial: AppPreferences.shared.launchDirectory) { self.shell?.openInNewTab($0) }

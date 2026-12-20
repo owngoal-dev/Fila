@@ -94,7 +94,9 @@ final class ArchiveExtractionDestination {
                 try filaCheck(published) { fchmod(moved, mode) }
             } else if single == nil {
                 let defaults = AttributeChange.newItemDefaults
-                try filaCheck(published) { fchown(workspace, defaults.ownerID ?? geteuid(), defaults.groupID ?? getegid()) }
+                if defaults.ownerID != nil || defaults.groupID != nil {
+                    try filaCheck(published) { fchown(workspace, defaults.ownerID ?? uid_t.max, defaults.groupID ?? gid_t.max) }
+                }
                 try filaCheck(published) { fchmod(workspace, defaults.mode ?? 0o777) }
             }
             return

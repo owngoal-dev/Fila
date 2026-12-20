@@ -442,7 +442,9 @@ private final class Placement {
         do {
             try reader.read(into: descriptor, progress: progress)
             // Owner before mode: chown clears setuid/setgid.
-            try check(relative) { fchown(descriptor, owner.ownerID ?? geteuid(), owner.groupID ?? getegid()) }
+            if owner.ownerID != nil || owner.groupID != nil {
+                try check(relative) { fchown(descriptor, owner.ownerID ?? uid_t.max, owner.groupID ?? gid_t.max) }
+            }
             try check(relative) { fchmod(descriptor, permissions) }
             try synchronize(descriptor, path: ArchivePath.displayName(FilaPath.join(destination, relative)))
             try publish(temporary, as: name, in: parent, relative, file: descriptor)
@@ -456,7 +458,9 @@ private final class Placement {
         let temporary = ".fila-tmp-\(UUID().uuidString)"
         try check(relative) { symlinkat(target, parent, temporary) }
         do {
-            try check(relative) { fchownat(parent, temporary, owner.ownerID ?? geteuid(), owner.groupID ?? getegid(), AT_SYMLINK_NOFOLLOW) }
+            if owner.ownerID != nil || owner.groupID != nil {
+                try check(relative) { fchownat(parent, temporary, owner.ownerID ?? uid_t.max, owner.groupID ?? gid_t.max, AT_SYMLINK_NOFOLLOW) }
+            }
             try publish(temporary, as: name, in: parent, relative, file: nil)
         } catch {
             unlinkat(parent, temporary, 0)
@@ -478,11 +482,19 @@ private final class Placement {
             let previous = try check(relative) { openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
             defer { close(previous) }
             try check(relative) { fcopyfile(previous, file, nil, copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR)) }
-            try check(relative) { fchown(file, original.st_uid, original.st_gid) }
+            if geteuid() == 0 {
+                try check(relative) { fchown(file, original.st_uid, original.st_gid) }
+            }
         }
         try check(relative) { renameat(parent, temporary, parent, name) }
         // Apply BSD flags after rename: uchg on the temp would block rename.
-        if let file, original.st_flags != 0 { try check(relative) { fchflags(file, original.st_flags) } }
+        if let file, original.st_flags != 0 {
+            if geteuid() == 0 {
+                try check(relative) { fchflags(file, original.st_flags) }
+            } else if fchflags(file, original.st_flags) != 0, errno != EPERM {
+                throw failure(errno, relative)
+            }
+        }
     }
 
     private func existing(_ name: String, in parent: Int32, _ relative: String) throws -> stat? {
@@ -533,10 +545,12 @@ private final class Placement {
         }
         if made {
             created.insert(relative)
-            guard fchown(descriptor, owner.ownerID ?? geteuid(), owner.groupID ?? getegid()) == 0 else {
-                let code = errno
-                close(descriptor)
-                throw failure(code, relative)
+            if owner.ownerID != nil || owner.groupID != nil {
+                guard fchown(descriptor, owner.ownerID ?? uid_t.max, owner.groupID ?? gid_t.max) == 0 else {
+                    let code = errno
+                    close(descriptor)
+                    throw failure(code, relative)
+                }
             }
         }
         return descriptor

@@ -65,12 +65,8 @@ enum FileDrop {
     }
 
     private static func fetch(_ locations: [FileLocation], into folder: URL) async throws {
-        let local = FileSession.shared.local
-        guard let path = local.servicePath(forAbsolute: folder.path) else {
-            throw FilaFailure(code: .invalidRequest, path: folder.path)
-        }
         let outcome = await FileSession.shared.operations.transfer(
-            locations, into: FileLocation(backend: local.id, path: path), mode: .copy, policy: .failIfExists,
+            locations, intoLocalDirectory: folder.path, mode: .copy, policy: .failIfExists,
         )
         if let failure = outcome.failure { throw outcome.wasCancelled ? CancellationError() : failure }
     }
@@ -102,9 +98,21 @@ enum FileDrop {
                 .map(\.itemProvider)
             workspace = providers.isEmpty && !reserving
                 ? .failure(FilaFailure(errno: EINVAL))
-                : Result { try FileSession.shared.makeTemporaryDirectoryNow() }
+                : Result { try Self.makeWorkspace() }
             files = providers.map { provider in
                 do { return try FileImport.item(provider, conformingTo: types, into: folder()) } catch { return { throw error } }
+            }
+        }
+
+        private static func makeWorkspace() throws -> URL {
+            do {
+                return try FileSession.shared.makeTemporaryDirectoryNow()
+            } catch let failure as FilaFailure where failure.systemError == EAGAIN {
+                let fallback = FileManager.default.temporaryDirectory
+                    .resolvingSymlinksInPath()
+                    .appendingPathComponent("wiki.qaq.fila-drop-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                return fallback
             }
         }
 

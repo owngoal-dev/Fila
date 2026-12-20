@@ -45,7 +45,7 @@ final class JobTally {
         guard failure == nil else { return }
         let code = Darwin.errno
         let errno = code == 0 ? EIO : code
-        failure = FilaFailure(errno: errno, path: filaFailsWriting(errno) ? destination ?? source : source)
+        failure = FilaFailure(errno: errno, path: filaCopyFailurePath(errno, source: source, destination: destination))
     }
 
     func recordFailure(_ failure: FilaFailure) {
@@ -70,6 +70,14 @@ final class JobTally {
 
 func filaFailsWriting(_ code: Int32) -> Bool {
     code == EROFS || code == ENOSPC || code == EDQUOT
+}
+
+func filaCopyFailurePath(_ code: Int32, source: String?, destination: String?) -> String? {
+    if filaFailsWriting(code) { return destination ?? source }
+    if (code == EPERM || code == EACCES), let destination, let source, access(source, R_OK) == 0 {
+        return destination
+    }
+    return source
 }
 
 let filaCopyProgress: copyfile_callback_t = { what, stage, state, source, destination, context in

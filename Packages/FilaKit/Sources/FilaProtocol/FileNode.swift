@@ -162,7 +162,11 @@ public enum NodeTemplate: Sendable, Hashable {
 
 public struct AttributeChange: Sendable, Hashable {
     public static var newItemDefaults: Self {
-        Self(mode: 0o777, ownerID: geteuid() == 0 ? 501 : getuid(), groupID: geteuid() == 0 ? 501 : getgid())
+        if geteuid() == 0 {
+            Self(mode: 0o777, ownerID: 501, groupID: 501)
+        } else {
+            Self(mode: 0o777)
+        }
     }
 
     public var mode: mode_t?
