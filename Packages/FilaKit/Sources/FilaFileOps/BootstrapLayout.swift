@@ -1,13 +1,13 @@
 import Darwin
 
-struct BootstrapLayout {
+public struct BootstrapLayout {
     enum Kind: Equatable {
         case none
         case rootless(prefix: String)
         case roothide(jbroot: String)
     }
 
-    static let rootlessPrefix = "/var/jb"
+    public static let rootlessPrefix = "/var/jb"
     let kind: Kind
 
     init(kind: Kind) { self.kind = kind }

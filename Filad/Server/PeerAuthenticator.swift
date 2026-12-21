@@ -1,4 +1,5 @@
 import Darwin
+import FilaFileOps
 import FilaProtocol
 import Foundation
 import XPC
@@ -12,7 +13,9 @@ final class PeerAuthenticator {
     ]
     private static let mobileUserIdentifier: UInt32 = 501
 
-    private lazy var clientPaths = FilaProtocol.clientPaths.compactMap { filaCanonicalPath(InstallRoot.current + $0) }
+    private lazy var verifier = BundleMirrorVerifier(
+        installedClientPaths: FilaProtocol.clientPaths.map { InstallRoot.current + $0 },
+    )
 
     func authenticate(_ connection: xpc_connection_t) -> Int32? {
         var token = audit_token_t()
@@ -24,8 +27,7 @@ final class PeerAuthenticator {
               effectiveUserIdentifier == 0 || effectiveUserIdentifier == Self.mobileUserIdentifier,
               hasRequiredEntitlements(token: &token),
               let clientPath = filaProcessPath(pid: pid),
-              clientPaths.contains(clientPath),
-              isTrustedExecutable(clientPath) else { return nil }
+              verifier.isTrustedClientExecutable(at: clientPath) else { return nil }
         return pid
     }
 
@@ -34,14 +36,5 @@ final class PeerAuthenticator {
             let value = entitlement.withCString { filaXPCCopyEntitlement($0, &token) }
             return value.map { xpc_get_type($0) == FilaXPC.typeBool && xpc_bool_get_value($0) } ?? false
         }
-    }
-
-    private func isTrustedExecutable(_ path: String) -> Bool {
-        var metadata = stat()
-        guard stat(path, &metadata) == 0 else { return false }
-        return metadata.st_uid == 0
-            && metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG)
-            && metadata.st_mode & mode_t(S_IXUSR) != 0
-            && metadata.st_mode & mode_t(S_IWGRP | S_IWOTH) == 0
     }
 }

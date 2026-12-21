@@ -43,6 +43,83 @@ struct BackendSelectionTests {
     }
 
     @Test
+    func `A root-owned container mirror with a rootless daemon is a daemon install`() throws {
+        let scratch = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("fila-container-install-\(UInt32.random(in: 0 ..< .max))", isDirectory: true)
+        defer { removefile(scratch.path, nil, removefile_flags_t(REMOVEFILE_RECURSIVE)) }
+
+        let uuid = "A1B2C3D4-E5F6-4789-ABCD-0123456789EF"
+        let containers = scratch.appendingPathComponent("containers", isDirectory: true)
+        let bundle = containers.appendingPathComponent("\(uuid)/Fila.app", isDirectory: true)
+        let executable = bundle.appendingPathComponent("Fila")
+        let rootless = scratch.appendingPathComponent("jb", isDirectory: true)
+        let libexec = rootless.appendingPathComponent("usr/libexec", isDirectory: true)
+        let owner = getuid()
+
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: executable.path, contents: Data("exec".utf8))
+        #expect(chmod(executable.path, 0o755) == 0)
+
+        // Without rootless filad, container mirror falls back to local.
+        #expect(!DaemonInstallation.isInstalled(
+            besideBundleAt: bundle,
+            containerAppsRoot: containers.path,
+            rootlessPrefix: rootless.path,
+            trustedOwner: owner,
+        ))
+
+        // With rootless filad present and trusted owner, returns true.
+        try FileManager.default.createDirectory(at: libexec, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: libexec.appendingPathComponent("filad").path, contents: Data())
+        #expect(DaemonInstallation.isInstalled(
+            besideBundleAt: bundle,
+            containerAppsRoot: containers.path,
+            rootlessPrefix: rootless.path,
+            trustedOwner: owner,
+        ))
+
+        // Wrong owner (e.g. TrollStore uid 33/501 when trustedOwner is 0) returns false even when filad exists.
+        #expect(!DaemonInstallation.isInstalled(
+            besideBundleAt: bundle,
+            containerAppsRoot: containers.path,
+            rootlessPrefix: rootless.path,
+            trustedOwner: owner &+ 1,
+        ))
+
+        // Group-writable, world-writable, and non-executable binaries are rejected.
+        for badMode: mode_t in [0o775, 0o757, 0o644] {
+            #expect(chmod(executable.path, badMode) == 0)
+            #expect(!DaemonInstallation.isInstalled(
+                besideBundleAt: bundle,
+                containerAppsRoot: containers.path,
+                rootlessPrefix: rootless.path,
+                trustedOwner: owner,
+            ))
+        }
+        #expect(chmod(executable.path, 0o755) == 0)
+
+        // Invalid UUID and path traversal are rejected.
+        let badUUIDBundle = containers.appendingPathComponent("not-a-uuid/Fila.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: badUUIDBundle, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: badUUIDBundle.appendingPathComponent("Fila").path, contents: Data("exec".utf8))
+        #expect(chmod(badUUIDBundle.appendingPathComponent("Fila").path, 0o755) == 0)
+        #expect(!DaemonInstallation.isInstalled(
+            besideBundleAt: badUUIDBundle,
+            containerAppsRoot: containers.path,
+            rootlessPrefix: rootless.path,
+            trustedOwner: owner,
+        ))
+
+        let traversalBundle = URL(fileURLWithPath: containers.path + "/\(uuid)/../\(uuid)/Fila.app", isDirectory: true)
+        #expect(!DaemonInstallation.isInstalled(
+            besideBundleAt: traversalBundle,
+            containerAppsRoot: containers.path,
+            rootlessPrefix: rootless.path,
+            trustedOwner: owner,
+        ))
+    }
+
+    @Test
     func `A missing daemon that is installed keeps throwing rather than falling back`() async {
         let link = DaemonLink(daemonIsInstalled: true)
         for _ in 0 ..< 8 {

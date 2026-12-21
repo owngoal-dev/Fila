@@ -120,7 +120,7 @@ let package = Package(
         // it, not a packaging step that removes it.
         .target(
             name: "FilaPrivileged",
-            dependencies: ["FilaClient", "FilaProtocol", "FilaLog"],
+            dependencies: ["FilaClient", "FilaFileOps", "FilaProtocol", "FilaLog"],
             swiftSettings: [.swiftLanguageMode(.v5)],
         ),
         .testTarget(
