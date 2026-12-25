@@ -42,66 +42,44 @@ for directory in /var/mobile /var/mobile/Documents "$app_data"; do
 done
 
 # The daemon id is named once, alone on its line. A rename that swallows the
-# space before a redirect turns `system/<id> 2>/dev/null` into
-# `system/<id>2>/dev/null`: still valid sh, so `sh -n` passes, but launchctl is
-# handed the wrong label and its errors are no longer silenced.
+# space before a redirect turns `"$label" 2>/dev/null` into a word glued to
+# it: still valid sh, so `sh -n` passes, but icli is handed the wrong label
+# and its errors are no longer silenced.
 label=wiki.qaq.filad
-launch_plist="@PREFIX@/Library/LaunchDaemons/$label.plist"
+launch_daemons="@PREFIX@/Library/LaunchDaemons"
 
-# Whether launchd holds the daemon in any domain it can land in.
-loaded() {
-    for domain in system user/501 gui/501; do
-        if "$launchctl" print "$domain/$label" >/dev/null 2>&1; then
-            return 0
-        fi
-    done
-    return 1
-}
-
-if launchctl="$(find_tool launchctl)"; then
-    # Roothide's launchctl can land a jbroot daemon in the per-user domain
-    # even when asked for system. An upgrade that only boots out system/
-    # leaves the old instance holding the Mach service.
-    "$launchctl" bootout "system/$label" 2>/dev/null || true
-    "$launchctl" bootout "user/501/$label" 2>/dev/null || true
-    "$launchctl" bootout "gui/501/$label" 2>/dev/null || true
-    "$launchctl" enable "system/$label" 2>/dev/null || true
-    # A bootout returns before an instance that is finishing a job or reaping
-    # a terminal has exited, and a bootstrap that races the teardown fails
-    # ("Bootstrap failed: 5"). Nothing loads the daemon again until the next
-    # jailbreak, and the app says Connecting… for ever, so the old instance
-    # is waited out first, the bootstrap is retried for a while, and a
-    # configure that could not load it fails.
-    waited=0
-    while loaded && [ "$waited" -lt 15 ]; do
-        waited=$((waited + 1))
-        sleep 1 2>/dev/null || true
-    done
-    # Once the old instance is gone, a label that is loaded after a failed
-    # bootstrap can only be this one's: roothide's launchctl may load it in
-    # the per-user domain and still exit non-zero. While the old one is
-    # still there, only the last attempt may take its word for it.
-    if loaded; then
-        old_instance=present
-    else
-        old_instance=gone
-    fi
+# Replaces whatever instance launchd holds with the one just unpacked, through
+# icli. launchctl, which loads it at a jailbreak and did for earlier versions,
+# puts the job in the system domain or the foreground user's: `svc remove`
+# takes the label out of one of them a call, and one not loaded is no error.
+# `svc bootout` returns once the old process is gone and `svc load` once
+# launchd lists the new job, and either fails when that does not happen, so
+# nothing is probed here.
+# icli reads the kernel's paths, which are not the ones roothide shows this
+# shell. The plist therefore goes by name, from the directory it is in.
+load_daemon() {
+    icli="$(find_tool icli)" || {
+        failure="icli is not installed"
+        return 1
+    }
     attempt=1
-    while ! failure="$("$launchctl" bootstrap system "$launch_plist" 2>&1 >/dev/null)"; do
-        if [ "$old_instance" = gone ] && loaded; then
-            exit 0
-        fi
-        if [ "$attempt" -ge 15 ]; then
-            if loaded; then
-                exit 0
-            fi
-            echo "error: $label could not be loaded: ${failure:-launchctl gave no reason}" >&2
-            echo "Run: launchctl bootstrap system $launch_plist" >&2
-            exit 1
-        fi
+    while :; do
+        "$icli" svc remove "$label" >/dev/null 2>&1 || true
+        "$icli" svc remove "$label" >/dev/null 2>&1 || true
+        failure="$(cd "$launch_daemons" && "$icli" svc bootout --human "$label.plist" 2>&1)" &&
+            failure="$(cd "$launch_daemons" && "$icli" svc load --human --enable "$label.plist" 2>&1)" &&
+            return 0
+        [ "$attempt" -lt 3 ] || return 1
         attempt=$((attempt + 1))
         sleep 1 2>/dev/null || true
     done
-fi
+}
+
+# Nothing loads the daemon again until the next jailbreak, and until then the
+# app says Connecting… for ever: a configure that could not load it fails.
+load_daemon || {
+    echo "error: $label could not be loaded: $failure" >&2
+    exit 1
+}
 
 exit 0

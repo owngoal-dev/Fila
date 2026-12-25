@@ -251,6 +251,8 @@ check:
 			&& { echo "error: $$hook has a word glued to a redirect" >&2; exit 65; } || true; \
 		grep -q 'uicache' "$(ROOT_DIR)/Packaging/DEBIAN/$$hook" \
 			&& { echo "error: $$hook must not call uicache; uikittools triggers register the app" >&2; exit 65; } || true; \
+		grep -nE '^[^#]*launchctl' "$(ROOT_DIR)/Packaging/DEBIAN/$$hook" \
+			&& { echo "error: $$hook must go through icli; the package does not depend on launchctl" >&2; exit 65; } || true; \
 	done
 	@targets="$$(xcodebuild -project "$(PROJECT)" -list)" || exit $$?; \
 	for target in Filad FilaArchive Fila FilaSandboxed FilaCore FilaLocal FilaPrivileged FilaApplications FilaMusicLibrary FilaSMB FilaWebDAV; do \

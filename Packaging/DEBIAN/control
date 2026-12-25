@@ -16,5 +16,5 @@ Maintainer: OwnGoal Studio <not-gonna-reply@owngoal.dev>
 Author: OwnGoal Studio <not-gonna-reply@owngoal.dev>
 Section: Utilities
 Priority: optional
-Depends: firmware (>= 15.0), uikittools, launchctl
+Depends: firmware (>= 15.0), uikittools, com.icli.icli (>= 1.2.0)
 Installed-Size: @INSTALLED_SIZE@
