@@ -111,7 +111,7 @@ for script in postinst prerm postrm; do
         echo "error: $script kept an unsubstituted install prefix" >&2
         exit 65
     fi
-    # `<id>2>/dev/null` is valid sh with the wrong launchctl label.
+    # `<id>2>/dev/null` is valid sh with the wrong label.
     if grep -E '[A-Za-z0-9_@]2>' <<<"$body" >/dev/null; then
         echo "error: $script has a word glued to a redirect" >&2
         exit 65
@@ -119,19 +119,15 @@ for script in postinst prerm postrm; do
     expect "$script daemon label" "$(grep -c '^label=wiki.qaq.filad$' <<<"$body")" "1"
 done
 
-# Every domain the old instance can live in is booted out before bootstrap:
-# roothide's launchctl can land the daemon in the per-user domain.
+# The old instance goes before the new one is loaded, and the plist is the
+# installed one.
 postinst_body="$(dpkg-deb -I "$deb" postinst)"
-for domain in system user/501 gui/501; do
-    grep -F "bootout \"$domain/\$label\"" <<<"$postinst_body" >/dev/null || {
-        echo "error: postinst does not boot out $domain" >&2
+for step in 'svc remove "$label"' 'svc bootout --human "$label.plist"' 'svc load --human --enable "$label.plist"' \
+    "launch_daemons=\"$install_prefix/Library/LaunchDaemons\""; do
+    grep -F "$step" <<<"$postinst_body" >/dev/null || {
+        echo "error: postinst is missing: $step" >&2
         exit 65
     }
 done
-
-grep -F "launch_plist=\"$install_prefix/Library/LaunchDaemons/\$label.plist\"" <<<"$postinst_body" >/dev/null || {
-    echo "error: postinst does not bootstrap the installed LaunchDaemon plist" >&2
-    exit 65
-}
 
 echo "Verified $(basename "$deb") ($architecture, prefix '${install_prefix:-/}')"

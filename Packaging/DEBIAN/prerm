@@ -15,11 +15,14 @@ find_tool() {
 # Named once, alone on its line: see postinst for why the id never sits next
 # to a redirect.
 label=wiki.qaq.filad
+launch_daemons="@PREFIX@/Library/LaunchDaemons"
 if [ "${1:-}" = remove ] || [ "${1:-}" = deconfigure ]; then
-    if launchctl="$(find_tool launchctl)"; then
-        "$launchctl" bootout "system/$label" 2>/dev/null || true
-        "$launchctl" bootout "user/501/$label" 2>/dev/null || true
-        "$launchctl" bootout "gui/501/$label" 2>/dev/null || true
+    if icli="$(find_tool icli)"; then
+        # Once for each domain the job can be in; see postinst.
+        "$icli" svc remove "$label" >/dev/null 2>&1 || true
+        "$icli" svc remove "$label" >/dev/null 2>&1 || true
+        # Returns when the daemon has exited, before dpkg deletes its files.
+        (cd "$launch_daemons" && "$icli" svc bootout "$label.plist") >/dev/null 2>&1 || true
     fi
 fi
 

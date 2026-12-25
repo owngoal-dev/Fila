@@ -130,8 +130,8 @@ if [[ "${2:-}" == --launch ]]; then
     fi'
 fi
 
-# `dpkg -i` runs the package's postinst to boot the daemon
-# (`launchctl bootstrap system`); uikittools triggers register the app with
+# `dpkg -i` runs the package's postinst to load the daemon
+# (`icli svc load`); uikittools triggers register the app with
 # SpringBoard. Neither step is duplicated here.
 #
 # The password reaches `sudo -S` down the ssh session's own stdin and is never
