@@ -194,17 +194,24 @@ final class MusicTrackViewController: TabContentTableViewController, TabContentD
         let field = MusicLibraryEditor.Field.allCases[indexPath.row]
         guard details.editableFields.contains(field) else { return }
         let original = details.values[field] ?? ""
-        let alert = AlertInputViewController(
-            title: .init(fieldTitle(field)),
-            message: .init(String(localized: "Edit this song’s details in the device’s music library.", bundle: bundle)),
-            placeholder: .init(fieldTitle(field)),
-            text: original,
-            cancelButtonText: .init(String(localized: "Cancel", bundle: bundle)),
-            doneButtonText: .init(String(localized: "Save", bundle: bundle)),
-        ) { [weak self] value in
-            guard let self, value != original else { return }
-            save(field, original: original, value: value)
+        let title = fieldTitle(field)
+        let alert = UIAlertController(
+            title: title,
+            message: String(localized: "Edit this song’s details in the device’s music library.", bundle: bundle),
+            preferredStyle: .alert,
+        )
+        alert.addTextField { field in
+            field.placeholder = title
+            field.text = original
         }
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel", bundle: bundle), style: .cancel))
+        let save = UIAlertAction(title: String(localized: "Save", bundle: bundle), style: .default) { [weak self, weak alert] _ in
+            let value = alert?.textFields?.first?.text ?? ""
+            guard let self, value != original else { return }
+            self.save(field, original: original, value: value)
+        }
+        alert.addAction(save)
+        alert.preferredAction = save
         present(alert, animated: true)
     }
 

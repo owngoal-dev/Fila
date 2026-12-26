@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendUI
 import FilaClient
 import FilaProtocol
@@ -178,12 +177,13 @@ final class CompressViewController: UIViewController {
     }
 
     private func promptPassword() {
-        let first = AlertInputViewController(
-            title: String.LocalizationValue("Set Password"),
-            message: String.LocalizationValue("Enter a password for the archive. Leave it empty for no password."),
-            placeholder: String.LocalizationValue("Password"),
+        let first = UIAlertController.input(
+            title: String(localized: "Set Password"),
+            message: String(localized: "Enter a password for the archive. Leave it empty for no password."),
+            placeholder: String(localized: "Password"),
             text: "",
-            doneButtonText: String.LocalizationValue("Next"),
+            confirmTitle: String(localized: "Next"),
+            literal: true,
         ) { [weak self] entered in
             guard let self else { return }
             guard !entered.isEmpty else {
@@ -191,12 +191,13 @@ final class CompressViewController: UIViewController {
                 apply()
                 return
             }
-            let second = AlertInputViewController(
-                title: String.LocalizationValue("Confirm Password"),
-                message: String.LocalizationValue("Enter the password again."),
-                placeholder: String.LocalizationValue("Password"),
+            let second = UIAlertController.input(
+                title: String(localized: "Confirm Password"),
+                message: String(localized: "Enter the password again."),
+                placeholder: String(localized: "Password"),
                 text: "",
-                doneButtonText: String.LocalizationValue("Set"),
+                confirmTitle: String(localized: "Set"),
+                literal: true,
             ) { [weak self] confirmed in
                 guard let self else { return }
                 guard confirmed == entered else {
@@ -208,9 +209,9 @@ final class CompressViewController: UIViewController {
                 }
                 password = confirmed
                 apply()
-            }.typingLiterally()
+            }
             present(second, animated: true)
-        }.typingLiterally()
+        }
         present(first, animated: true)
     }
 

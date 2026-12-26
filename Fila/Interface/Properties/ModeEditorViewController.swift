@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendUI
 import SnapKit
 import Then
@@ -123,12 +122,12 @@ final class ModeEditorViewController: TabContentViewController {
     }
 
     private func promptForOctal() {
-        let alert = AlertInputViewController(
-            title: String.LocalizationValue("Octal Mode"),
-            message: String.LocalizationValue("Enter three or four octal digits (0–7)."),
-            placeholder: String.LocalizationValue("Octal digits"),
+        let alert = UIAlertController.input(
+            title: String(localized: "Octal Mode"),
+            message: String(localized: "Enter three or four octal digits (0–7)."),
+            placeholder: String(localized: "Octal digits"),
             text: String(format: "%04o", mode),
-            doneButtonText: String.LocalizationValue("Set"),
+            confirmTitle: String(localized: "Set"),
         ) { [weak self] text in
             guard let self, let value = UInt32(text, radix: 8),
                   (3 ... 4).contains(text.count), value <= 0o7777 else { return }

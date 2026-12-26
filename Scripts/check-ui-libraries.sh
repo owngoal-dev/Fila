@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail make check when a call site bypasses SnapKit, Then, AlertController, or
+# Fail make check when a call site bypasses SnapKit, Then, native UIAlertController, or
 # Toast. The libraries are app-side; the daemon and the file layer must stay
 # free of them, and the UI must not grow a second way to do the same job.
 
@@ -48,21 +48,16 @@ if [[ -n "$layout_hits" ]]; then
     echo "$layout_hits" >&2
 fi
 
-alert_hits="$(search 'UIAlertController|UIAlertAction' "${ui_roots[@]}")"
-if [[ -n "$alert_hits" ]]; then
-    error "alerts must use AlertController; found UIAlertController / UIAlertAction:"
-    echo "$alert_hits" >&2
+third_party_alert_hits="$(search 'import AlertController|AlertViewController|AlertInputViewController|AlertControllerConfiguration|AlertProgressIndicatorViewController' "${ui_roots[@]}" || true)"
+if [[ -n "$third_party_alert_hits" ]]; then
+    error "alerts must use native UIAlertController; found removed AlertController symbols:"
+    echo "$third_party_alert_hits" >&2
 fi
 
-# One progress card, OperationCoverViewController: it waits out the reveal
-# delay, offers Cancel where the work can stop and Continue everywhere, and
-# is gone before the caller shows what came of it. The package's own
-# progress alert has no buttons, so nothing constructs it. Work reaches the
-# card through `ProgressCard.run` (modules: `BackendShell.withProgress`).
-progress_hits="$(search 'AlertProgressIndicatorViewController' "${ui_roots[@]}" || true)"
-if [[ -n "$progress_hits" ]]; then
-    error "progress cards must go through ProgressCard.run (or BackendShell.withProgress); found:"
-    echo "$progress_hits" >&2
+action_sheet_hits="$(search 'preferredStyle:[[:space:]]*\.actionSheet' "${ui_roots[@]}" || true)"
+if [[ -n "$action_sheet_hits" ]]; then
+    error "alerts must use preferredStyle: .alert, not .actionSheet:"
+    echo "$action_sheet_hits" >&2
 fi
 
 # Every screen applies its diffable data source on the main thread, and UIKit
@@ -94,51 +89,17 @@ if [[ -n "$subtitle_hits" ]]; then
     echo "$subtitle_hits" >&2
 fi
 
-# Every alert card carries a message under its title. An empty or missing
-# `message:` is a bare title over a text field, which reads as unfinished.
+# Every native alert carries a non-empty message under its title.
 alert_message_hits="$(perl -0777 -ne '
-    while (/\bAlert(?:Input)?ViewController\(([^{]*?)\)\s*\{/sg) {
-        my ($args, $offset) = ($1, $-[0]);
-        next if $args =~ /\bmessage:\s*+(?!"")/;
-        # The progress card uses the public custom-content initializer because
-        # the progress convenience API exposes no background/cancel actions.
-        # Allow only that call site, and require its visible message assignment
-        # to retain a non-empty fallback while the job is preparing.
-        next if $ARGV =~ m{/Fila/Interface/Transfers/OperationCoverViewController\.swift$}
-            && $args =~ /^contentViewController:\s*content\b/
-            && /subtitleLabel\.text\s*=\s*\w+\.isEmpty\s*\?\s*String\(localized:\s*"Preparing…"\)\s*:\s*\w+/;
-        # Permanent deletion uses the public custom-content API for a red
-        # action without changing the global accent.
-        next if $ARGV =~ m{/Fila/Interface/Feedback/PermanentDeleteConfirmation\.swift$}
-            && $args =~ /^contentViewController:\s*content\b/;
+    while (/\bUIAlertController\((?<args>(?:[^()"]+|"(?:\\.|[^"\\])*"|\((?&args)\))*)\)/sg) {
+        my ($args, $offset) = ($+{args}, $-[0]);
+        next if $args =~ /\bmessage:\s*+(?!nil\b|"")/;
         my $line = 1 + (substr($_, 0, $offset) =~ tr/\n//);
-        print "$ARGV:$line: $&\n";
+        print "$ARGV:$line: UIAlertController(...)\n";
     }' $(find "${ui_roots[@]}" -name '*.swift'))"
 if [[ -n "$alert_message_hits" ]]; then
-    error "every AlertViewController / AlertInputViewController needs a non-empty message:"
+    error "every UIAlertController needs a non-empty message:"
     echo "$alert_message_hits" >&2
-fi
-
-# Escape dismissal is not a visible action. Inspect the complete context
-# closure, including nested action handlers: mutating buttons alone do not
-# provide a way to cancel, even when they follow allowSimpleDispose().
-#
-# The title arrives in one of three shapes, and all three are the same button:
-# a bare literal is gone from `Fila/` because Xcode's extractor cannot see one
-# there, so it is now `String.LocalizationValue("OK")`, or `String(localized:)`
-# where a sibling argument forces the plain-String overload.
-empty_alert_hits="$(perl -0777 -ne '
-    while (/\{\s*(?:\[[^\]]*\]\s*)?context\s+in(?<body>(?:[^{}"]+|"(?:\\.|[^"\\])*"|\{(?&body)\})*)\}/sg) {
-        my $body = $+{body};
-        my $offset = $-[0];
-        next unless $body =~ /context\.allowSimpleDispose\(\)/;
-        next if $body =~ /context\.addAction\(\s*title:\s*(?:String\.LocalizationValue\(\s*|String\(\s*localized:\s*)?"(?:Cancel|Close|OK)"/s;
-        my $line = 1 + (substr($_, 0, $offset) =~ tr/\n//);
-        print "$ARGV:$line: allowSimpleDispose needs a visible Cancel/Close/OK action\n";
-    }' $(find "${ui_roots[@]}" -name '*.swift'))"
-if [[ -n "$empty_alert_hits" ]]; then
-    error "alert cards need a visible dismissal button:"
-    echo "$empty_alert_hits" >&2
 fi
 
 delete_icon_hits="$(search '"trash\.slash"' "${ui_roots[@]}")"
@@ -151,12 +112,6 @@ ellipsis_icon_hits="$(search '"ellipsis\.circle"' "${ui_roots[@]}")"
 if [[ -n "$ellipsis_icon_hits" ]]; then
     error "action menus use the standard ellipsis symbol, not ellipsis.circle:"
     echo "$ellipsis_icon_hits" >&2
-fi
-
-textfield_hits="$(search '\baddTextField\b' "${ui_roots[@]}")"
-if [[ -n "$textfield_hits" ]]; then
-    error "single-line alert input must use AlertInputViewController, not addTextField:"
-    echo "$textfield_hits" >&2
 fi
 
 prompt_hits="$(search 'navigationItem\.prompt[[:space:]]*=' "${ui_roots[@]}" \
@@ -250,14 +205,14 @@ if (( minimum_ios_major < 16 )); then
     fi
 fi
 
-daemon_hits="$(search 'import (SnapKit|Then|AlertController|SPIndicator)' \
+daemon_hits="$(search 'import (SnapKit|Then|SPIndicator)' \
     "$root/Filad" \
     "$root/FilaArchive" \
     "$root/Packages/FilaKit/Sources/FilaProtocol" \
     "$root/Packages/FilaKit/Sources/FilaFileOps" \
     "$root/Packages/FilaKit/Sources/FilaLog")"
 if [[ -n "$daemon_hits" ]]; then
-    error "SnapKit / Then / AlertController / SPIndicator must not link into the daemon or the file layer:"
+    error "SnapKit / Then / SPIndicator must not link into the daemon or the file layer:"
     echo "$daemon_hits" >&2
 fi
 

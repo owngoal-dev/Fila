@@ -237,10 +237,6 @@
       "sha256": "b727eee929bee836e8102cecf749a795b199f291b58c885bcd81cae727ac5a46",
       "license": "MIT"
     },
-    "alertcontroller/LICENSE": {
-      "sha256": "e91b8513dddab41bf4bd0e2deca3f8c40a6ca1723160d2117347b82d03def531",
-      "license": "MIT"
-    },
     "libarchive.xcframework/LICENSE": {
       "sha256": "d026cb2ca04b2eae819639f5e64a09549badefbd2eb2c410ef0f92b1048e2e1b",
       "license": "MIT / BSD / 0BSD"

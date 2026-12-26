@@ -1,4 +1,3 @@
-import AlertController
 import UIKit
 
 @MainActor
@@ -8,14 +7,12 @@ enum CardQuestion {
     static func ask<Value: Sendable>(
         whenGone: Value,
         from presenter: UIViewController,
-        _ card: (_ reply: @escaping (ActionContext, Value) -> Void) -> AlertViewController,
+        _ build: (_ reply: @escaping (Value) -> Void) -> UIAlertController,
     ) async -> Value {
         await withCheckedContinuation { continuation in
             let answer = Answer(continuation, whenGone: whenGone)
-            let alert = card { [weak answer] context, value in
-                // Retain answer across dismissal so deinit does not resume first.
-                let answer = answer
-                context.dispose { answer?.resume(value) }
+            let alert = build { [weak answer] value in
+                answer?.resume(value)
             }
             objc_setAssociatedObject(alert, &key, answer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             presenter.present(alert, animated: true)

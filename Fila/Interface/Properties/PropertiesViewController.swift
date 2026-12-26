@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendKit
 import FilaBackendUI
 import FilaClient
@@ -510,11 +509,11 @@ final class PropertiesViewController: TabContentViewController {
                 animated: true,
             )
         case .owner:
-            promptForIdentifier(title: String.LocalizationValue("Owner"), current: details.node.ownerID) { [weak self] in
+            promptForIdentifier(title: String(localized: "Owner"), current: details.node.ownerID) { [weak self] in
                 self?.apply(AttributeChange(ownerID: uid_t($0)))
             }
         case .group:
-            promptForIdentifier(title: String.LocalizationValue("Group"), current: details.node.groupID) { [weak self] in
+            promptForIdentifier(title: String(localized: "Group"), current: details.node.groupID) { [weak self] in
                 self?.apply(AttributeChange(groupID: gid_t($0)))
             }
         case .flags:
@@ -577,13 +576,13 @@ final class PropertiesViewController: TabContentViewController {
         }
     }
 
-    private func promptForIdentifier(title: String.LocalizationValue, current: UInt32, apply: @escaping (UInt32) -> Void) {
-        let alert = AlertInputViewController(
+    private func promptForIdentifier(title: String, current: UInt32, apply: @escaping (UInt32) -> Void) {
+        let alert = UIAlertController.input(
             title: title,
-            message: String.LocalizationValue("Enter a numeric ID. 0 is root, 501 is mobile."),
-            placeholder: String.LocalizationValue("Numeric ID"),
+            message: String(localized: "Enter a numeric ID. 0 is root, 501 is mobile."),
+            placeholder: String(localized: "Numeric ID"),
             text: String(current),
-            doneButtonText: String.LocalizationValue("Set"),
+            confirmTitle: String(localized: "Set"),
         ) { [weak self] text in
             // Reject UInt32.max (`(uid_t)-1`), which chown(2) treats as no-op.
             guard let value = UInt32(text), value != UInt32.max else {
@@ -667,12 +666,11 @@ extension PropertiesViewController: UITableViewDelegate {
         if case let .disclosure(_, _, action) = item.row {
             open(action)
         } else if item.section == .checksums, case let .fact(label, value, _) = item.row {
-            let alert = AlertViewController(title: .init(label), message: .init(value)) { context in
-                context.addAction(title: String.LocalizationValue("Close")) { context.dispose() }
-                context.addAction(title: String.LocalizationValue("Copy"), attribute: .accent) {
-                    context.dispose { Self.copy(value) }
-                }
-            }
+            let alert = UIAlertController(title: label, message: value, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: String(localized: "Close"), style: .cancel))
+            let copy = UIAlertAction(title: String(localized: "Copy"), style: .default) { _ in Self.copy(value) }
+            alert.addAction(copy)
+            alert.preferredAction = copy
             present(alert, animated: true)
         }
     }

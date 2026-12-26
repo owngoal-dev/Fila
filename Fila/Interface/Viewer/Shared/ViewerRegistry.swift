@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendUI
 import FilaClient
 import FilaFormats
@@ -368,15 +367,13 @@ extension UIViewController {
     }
 
     func confirmDiscardChanges(onDiscard: @escaping () -> Void) {
-        let alert = AlertViewController(
-            title: String.LocalizationValue("Unsaved Changes"),
-            message: String.LocalizationValue("Leaving now discards your changes. The file on disk is unchanged."),
-        ) { context in
-            context.addAction(title: String.LocalizationValue("Cancel")) { context.dispose() }
-            context.addAction(title: String.LocalizationValue("Discard"), attribute: .accent) {
-                context.dispose { onDiscard() }
-            }
-        }
+        let alert = UIAlertController(
+            title: String(localized: "Unsaved Changes"),
+            message: String(localized: "Leaving now discards your changes. The file on disk is unchanged."),
+            preferredStyle: .alert,
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Discard"), style: .destructive) { _ in onDiscard() })
         present(alert, animated: true)
     }
 

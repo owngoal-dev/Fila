@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		507CA7A6304C275A00EC22A7 /* SnapKit in Frameworks */ = {isa = PBXBuildFile; productRef = 507CA7A5304C275A00EC22A7 /* SnapKit */; };
-		507CA7A9304C276800EC22A7 /* AlertController in Frameworks */ = {isa = PBXBuildFile; productRef = 507CA7A8304C276800EC22A7 /* AlertController */; };
 		507CA7AC304C27B300EC22A7 /* Then in Frameworks */ = {isa = PBXBuildFile; productRef = 507CA7AB304C27B300EC22A7 /* Then */; };
 		FA2000000000000000000021 /* FilaProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = FA2000000000000000000011 /* FilaProtocol */; };
 		FA2000000000000000000022 /* FilaClient in Frameworks */ = {isa = PBXBuildFile; productRef = FA2000000000000000000012 /* FilaClient */; };
@@ -433,7 +432,6 @@
 				FB10000000000000000000A1 /* FilaBackendKit in Frameworks */,
 				FB10000000000000000000A2 /* FilaFileOps in Frameworks */,
 				FB10000000000000000000A3 /* FilaBackendUI in Frameworks */,
-				507CA7A9304C276800EC22A7 /* AlertController in Frameworks */,
 			);
 		};
 		FB2000000000000000000012 /* Frameworks */ = {
@@ -672,7 +670,6 @@
 				FB10000000000000000000B1 /* FilaBackendKit */,
 				FB10000000000000000000B2 /* FilaFileOps */,
 				FB10000000000000000000B3 /* FilaBackendUI */,
-				507CA7A8304C276800EC22A7 /* AlertController */,
 			);
 			productName = FilaCore;
 			productReference = FB1000000000000000000001 /* FilaCore.framework */;
@@ -909,7 +906,6 @@
 				FA2000000000000000000002 /* XCRemoteSwiftPackageReference "Runestone.xcframework" */,
 				FA5000000000000000000001 /* XCRemoteSwiftPackageReference "SPIndicator" */,
 				507CA7A4304C275A00EC22A7 /* XCRemoteSwiftPackageReference "SnapKit" */,
-				507CA7A7304C276800EC22A7 /* XCRemoteSwiftPackageReference "AlertController" */,
 				507CA7AA304C27B300EC22A7 /* XCRemoteSwiftPackageReference "Then" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -2124,14 +2120,6 @@
 				minimumVersion = 6.0.0;
 			};
 		};
-		507CA7A7304C276800EC22A7 /* XCRemoteSwiftPackageReference "AlertController" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Lakr233/AlertController";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 3.0.0;
-			};
-		};
 		507CA7AA304C27B300EC22A7 /* XCRemoteSwiftPackageReference "Then" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/devxoul/Then";
@@ -2163,11 +2151,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 507CA7A4304C275A00EC22A7 /* XCRemoteSwiftPackageReference "SnapKit" */;
 			productName = SnapKit;
-		};
-		507CA7A8304C276800EC22A7 /* AlertController */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 507CA7A7304C276800EC22A7 /* XCRemoteSwiftPackageReference "AlertController" */;
-			productName = AlertController;
 		};
 		507CA7AB304C27B300EC22A7 /* Then */ = {
 			isa = XCSwiftPackageProductDependency;

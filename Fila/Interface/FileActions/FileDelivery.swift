@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendKit
 import FilaBackendUI
 import FilaClient
@@ -94,7 +93,7 @@ enum FileDelivery {
             outcome = try await center.awaitJob(request, kind: kind, subtitle: subtitle, feedback: .silent)
             if outcome.systemError == EEXIST, !request.overwrite {
                 guard await confirmReplacement(
-                    String.LocalizationValue("Items with the same names will be replaced, not moved to the trash. This cannot be undone. Non-empty folders cannot be replaced."),
+                    String(localized: "Items with the same names will be replaced, not moved to the trash. This cannot be undone. Non-empty folders cannot be replaced."),
                     from: presenter,
                 ) else { return false }
                 var replacement = request
@@ -121,7 +120,7 @@ enum FileDelivery {
         let center = FileSession.shared.operations
         var outcome = await run(center, .failIfExists)
         if case WriteFailure.alreadyExists? = outcome.failure, await confirmReplacement(
-            String.LocalizationValue("Files with the same names will be replaced; this cannot be undone. Folders with the same names are merged, and what they already hold is kept."),
+            String(localized: "Files with the same names will be replaced; this cannot be undone. Folders with the same names are merged, and what they already hold is kept."),
             from: presenter,
         ) {
             outcome = await run(center, .replace)
@@ -145,7 +144,7 @@ enum FileDelivery {
         )
     }
 
-    private static func confirmReplacement(_ message: String.LocalizationValue, from presenter: UIViewController?) async -> Bool {
+    private static func confirmReplacement(_ message: String, from presenter: UIViewController?) async -> Bool {
         guard let presenter, presenter.viewIfLoaded?.window != nil else { return false }
         var ancestor: UIViewController? = presenter
         while let controller = ancestor {
@@ -153,10 +152,14 @@ enum FileDelivery {
             ancestor = controller.parent
         }
         return await CardQuestion.ask(whenGone: false, from: presenter) { reply in
-            AlertViewController(title: String.LocalizationValue("Replace Existing Items?"), message: message) { context in
-                context.addAction(title: String.LocalizationValue("Cancel")) { reply(context, false) }
-                context.addAction(title: String.LocalizationValue("Replace"), attribute: .accent) { reply(context, true) }
-            }
+            let alert = UIAlertController(
+                title: String(localized: "Replace Existing Items?"),
+                message: message,
+                preferredStyle: .alert,
+            )
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in reply(false) })
+            alert.addAction(UIAlertAction(title: String(localized: "Replace"), style: .destructive) { _ in reply(true) })
+            return alert
         }
     }
 }

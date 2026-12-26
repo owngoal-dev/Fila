@@ -1,4 +1,3 @@
-import AlertController
 import Combine
 import FilaBackendUI
 import FilaProtocol
@@ -46,17 +45,18 @@ final class OperationCoverViewController: UIViewController {
             guard let presenter, presenter.viewIfLoaded?.window != nil,
                   presenter.presentedViewController == nil, !presenter.isBeingDismissed,
                   source.snapshot() != nil else { return }
-            let content = OperationCoverViewController(source: source)
-            content.onDismiss = dismissed
-            let alert = AlertViewController(contentViewController: content)
-            presenter.present(alert, animated: true) { content.update() }
-            if alert.presentingViewController != nil { shown() }
+            let cover = OperationCoverViewController(source: source)
+            cover.onDismiss = dismissed
+            presenter.present(cover, animated: true) { cover.update() }
+            if cover.presentingViewController != nil { shown() }
         }
     }
 
     private init(source: Source) {
         self.source = source
         super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
     }
 
     @available(*, unavailable)
@@ -94,12 +94,28 @@ final class OperationCoverViewController: UIViewController {
     }
 
     private func build() {
-        view.backgroundColor = AlertControllerConfiguration.backgroundColor.withAlphaComponent(0.5)
+        let accentColor = UIColor(named: "AccentColor") ?? .systemBlue
+        view.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+
+        let card = UIView().then {
+            $0.backgroundColor = UIColor.secondarySystemBackground.withAlphaComponent(0.5)
+            $0.layer.cornerRadius = 20
+            $0.layer.cornerCurve = .continuous
+            $0.clipsToBounds = true
+        }
+        view.addSubview(card)
+        card.snp.makeConstraints {
+            $0.center.equalToSuperview()
+            $0.width.equalTo(296).priority(.high)
+            $0.width.lessThanOrEqualTo(view.safeAreaLayoutGuide).offset(-32)
+            $0.height.lessThanOrEqualTo(view.safeAreaLayoutGuide).offset(-48)
+        }
+
         let material = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-        view.addSubview(material)
+        card.addSubview(material)
         material.snp.makeConstraints { $0.edges.equalToSuperview() }
 
-        let artwork = UIImageView(image: AlertControllerConfiguration.alertImage).then {
+        let artwork = UIImageView(image: UIImage(named: "AppIconMark")).then {
             $0.contentMode = .scaleAspectFill
             $0.layer.cornerRadius = 12
             $0.layer.cornerCurve = .continuous
@@ -127,7 +143,7 @@ final class OperationCoverViewController: UIViewController {
         subtitleLabel.numberOfLines = 2
         subtitleLabel.lineBreakMode = .byTruncatingMiddle
         spinner.hidesWhenStopped = true
-        bar.progressTintColor = AlertControllerConfiguration.accentColor
+        bar.progressTintColor = accentColor
 
         let gauge = UIView()
         gauge.addSubview(bar)
@@ -136,14 +152,14 @@ final class OperationCoverViewController: UIViewController {
         bar.snp.makeConstraints { $0.leading.trailing.centerY.equalToSuperview() }
         spinner.snp.makeConstraints { $0.center.equalToSuperview() }
 
-        separator.backgroundColor = AlertControllerConfiguration.separatorColor
+        separator.backgroundColor = .separator
         separator.snp.makeConstraints { separatorHeight = $0.height.equalTo(1 / max(traitCollection.displayScale, 1)).constraint }
 
         cancelButton.do {
             $0.configuration = UIButton.Configuration.plain().with {
                 $0.title = String(localized: "Cancel")
-                $0.baseForegroundColor = AlertControllerConfiguration.accentForegroundColor
-                $0.background.backgroundColor = AlertControllerConfiguration.accentColor
+                $0.baseForegroundColor = .white
+                $0.background.backgroundColor = accentColor
                 $0.background.cornerRadius = 12
                 $0.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8)
                 $0.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -171,14 +187,14 @@ final class OperationCoverViewController: UIViewController {
             $0.setCustomSpacing(8, after: gauge)
         }
         let scroll = UIScrollView()
-        view.addSubview(scroll)
+        card.addSubview(scroll)
         scroll.snp.makeConstraints { $0.edges.equalToSuperview() }
         scroll.addSubview(stack)
         stack.snp.makeConstraints {
             $0.edges.equalTo(scroll.contentLayoutGuide).inset(16)
             $0.width.equalTo(scroll.frameLayoutGuide).offset(-32)
         }
-        view.snp.makeConstraints { $0.height.equalTo(stack).offset(32).priority(.high) }
+        card.snp.makeConstraints { $0.height.equalTo(stack).offset(32).priority(.high) }
         for child in stack.arrangedSubviews where child !== artwork {
             child.snp.makeConstraints { $0.width.equalTo(stack) }
         }
@@ -187,7 +203,7 @@ final class OperationCoverViewController: UIViewController {
     private func update() {
         guard !isClosing else { return }
         guard let snapshot = source.snapshot() else {
-            if parent?.presentingViewController != nil, parent?.isBeingPresented == false { close() }
+            if presentingViewController != nil, !isBeingPresented { close() }
             return
         }
         titleLabel.text = snapshot.title
@@ -210,12 +226,12 @@ final class OperationCoverViewController: UIViewController {
     }
 
     private func close() {
-        guard !isClosing, let alert = parent else { return }
+        guard !isClosing, presentingViewController != nil else { return }
         isClosing = true
         observation = nil
         stopProgressAnimation()
         cancelButton.isEnabled = false
-        alert.dismiss(animated: true)
+        dismiss(animated: true)
     }
 
     private func updateProgress(_ target: Float) {

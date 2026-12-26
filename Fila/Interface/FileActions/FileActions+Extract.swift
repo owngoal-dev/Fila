@@ -1,4 +1,3 @@
-import AlertController
 import FilaFormats
 import FilaProtocol
 import UIKit
@@ -80,16 +79,21 @@ extension FileActions {
 
     func promptArchivePassword(_ handler: @escaping (String) -> Void) {
         let presentPrompt: @MainActor (UIViewController) -> Void = { presenter in
-            let alert = AlertInputViewController(
-                title: String.LocalizationValue("Enter Password"),
-                message: String.LocalizationValue("This archive is encrypted. Enter its password to extract."),
-                placeholder: String.LocalizationValue("Password"),
+            let alert = UIAlertController.input(
+                title: String(localized: "Enter Password"),
+                message: String(localized: "This archive is encrypted. Enter its password to extract."),
+                placeholder: String(localized: "Password"),
                 text: "",
-                doneButtonText: String.LocalizationValue("Extract"),
+                confirmTitle: String(localized: "Extract"),
+                configureField: { field in
+                    field.isSecureTextEntry = true
+                    field.textContentType = .password
+                    field.autocorrectionType = .no
+                    field.spellCheckingType = .no
+                },
             ) { password in
                 if !password.isEmpty { handler(password) }
             }
-            Self.concealEntry(in: alert)
             presenter.present(alert, animated: true)
         }
         if let presenter = activePresenter, presenter.viewIfLoaded?.window != nil,
@@ -97,20 +101,6 @@ extension FileActions {
             presentPrompt(presenter)
         } else {
             TopPresenter.whenReady(presentPrompt)
-        }
-    }
-
-    private static func concealEntry(in alert: UIViewController) {
-        var pending = alert.children.compactMap(\.viewIfLoaded)
-        while let view = pending.popLast() {
-            if let field = view as? UITextField {
-                field.isSecureTextEntry = true
-                field.textContentType = .password
-                field.autocorrectionType = .no
-                field.spellCheckingType = .no
-                return
-            }
-            pending.append(contentsOf: view.subviews)
         }
     }
 
@@ -129,10 +119,15 @@ extension FileActions {
 
     private func confirmLowSpace(_ message: String, extract: @escaping () -> Void) {
         guard let presenter = activePresenter else { return }
-        let alert = AlertViewController(title: String.LocalizationValue("Low Storage Space"), message: .init(message)) { context in
-            context.addAction(title: String.LocalizationValue("Close")) { context.dispose() }
-            context.addAction(title: String.LocalizationValue("Extract"), attribute: .accent) { context.dispose { extract() } }
-        }
+        let alert = UIAlertController(
+            title: String(localized: "Low Storage Space"),
+            message: message,
+            preferredStyle: .alert,
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Close"), style: .cancel))
+        let confirm = UIAlertAction(title: String(localized: "Extract"), style: .default) { _ in extract() }
+        alert.addAction(confirm)
+        alert.preferredAction = confirm
         presenter.present(alert, animated: true)
     }
 

@@ -1,5 +1,4 @@
 // Single dynamic image linking and re-exporting all shared FilaKit targets to prevent duplicate runtime definitions.
-@_exported import AlertController
 @_exported import FilaBackendKit
 @_exported import FilaBackendUI
 @_exported import FilaClient

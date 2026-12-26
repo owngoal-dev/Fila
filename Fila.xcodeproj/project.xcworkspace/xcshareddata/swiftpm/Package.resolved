@@ -1,15 +1,6 @@
 {
-  "originHash" : "0f3d92f117d2e4d4cc6d81f24537c5841cb61f2a4bf68e3df3513cccde7ffcbb",
+  "originHash" : "73e510aa45608dc7a4ee3e60e702e028649199e90c35a0dd83664ca8b99217b8",
   "pins" : [
-    {
-      "identity" : "alertcontroller",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/Lakr233/AlertController",
-      "state" : {
-        "revision" : "02806b7fb8424a609ddad9b5a60bb235c63e92cd",
-        "version" : "3.0.0"
-      }
-    },
     {
       "identity" : "libarchive.xcframework",
       "kind" : "remoteSourceControl",
