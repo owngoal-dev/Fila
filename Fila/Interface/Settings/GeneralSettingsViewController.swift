@@ -69,7 +69,7 @@ final class GeneralSettingsViewController: UITableViewController {
     override func tableView(_: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch sections[section] {
         case .browsing: BrowsingRow.allCases.count
-        case .fileOperations: FileActions.backendHasTrash ? FileOperationsRow.allCases.count : 1
+        case .fileOperations: FileOperationsRow.allCases.count
         case .presets: presets.count
         case .scripts: 1
         }
@@ -89,12 +89,7 @@ final class GeneralSettingsViewController: UITableViewController {
         case .browsing:
             String(localized: "Turning off Remember Recents also deletes the history already recorded.")
         case .fileOperations:
-            FileActions.backendHasTrash
-                ? String(localized: "Move deleted items to the trash so they can be put back.")
-                : String(
-                    localized: "There is no trash here: deleting removes items permanently, after you confirm.",
-                    comment: "Settings footer under Use Trash when the sandboxed backend has no trash to move items into.",
-                )
+            String(localized: "Move deleted items to the trash so they can be put back.")
         case .scripts:
             String(localized: "Fila finds the program a script needs if it isn't in the usual place. Turn this off to run scripts exactly as written.")
         case .presets:
@@ -116,7 +111,6 @@ final class GeneralSettingsViewController: UITableViewController {
         let title: String
         let enabled: Bool
         let update: (Bool) -> Void
-        var available = true
         switch section {
         case .presets:
             let preset = presets[indexPath.row]
@@ -129,8 +123,7 @@ final class GeneralSettingsViewController: UITableViewController {
             cell.showsReorderControl = true
         case .fileOperations:
             title = String(localized: "Use Trash")
-            available = FileActions.backendHasTrash
-            enabled = preferences.usesTrash && available
+            enabled = preferences.usesTrash
             update = { [preferences] in preferences.usesTrash = $0 }
         case .scripts:
             title = String(localized: "Find Script Interpreters")
@@ -157,7 +150,7 @@ final class GeneralSettingsViewController: UITableViewController {
         content.text = title
         content.textProperties.numberOfLines = 0
         cell.contentConfiguration = content
-        let toggle = UISwitch.filaToggle(isOn: enabled, isEnabled: available, label: title) { isOn in
+        let toggle = UISwitch.filaToggle(isOn: enabled, label: title) { isOn in
             update(isOn)
             NotificationCenter.default.post(name: .filaPreferencesChanged, object: nil)
         }

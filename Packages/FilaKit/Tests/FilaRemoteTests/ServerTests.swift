@@ -509,6 +509,19 @@ struct ServerTests {
         #expect(try String(decoding: Data(contentsOf: file), as: UTF8.self) == contents && reported.last == Int64(contents.utf8.count))
         let missing = try #require(URL(string: "http://fila:s3cret@127.0.0.1:\(harness.port)/not-here.bin"))
         await #expect(throws: URLDownload.Failure.httpStatus(404)) { try await URLDownload.fetch(missing, into: staging) { _ in } }
+
+        let closed = try #require(URL(string: "http://127.0.0.1:1/x")), started = Date()
+        let refusal = await #expect(throws: URLError.self) { try await URLDownload.fetch(closed, into: staging) { _ in } }
+        #expect(refusal?.code == .cannotConnectToHost && Date().timeIntervalSince(started) < 10)
+    }
+
+    @Test
+    func `Copied text yields a link only when it holds exactly one`() {
+        #expect(URLDownload.link(in: " https://example.com/a.zip\n")?.absoluteString == "https://example.com/a.zip")
+        #expect(URLDownload.link(in: "看看这个 https://example.com/a.zip 很好用")?.absoluteString == "https://example.com/a.zip")
+        #expect(URLDownload.link(in: "example.com/a.zip")?.host == "example.com")
+        #expect(URLDownload.link(in: "https://a.com/1 https://b.com/2") == nil)
+        #expect(URLDownload.link(in: "ftp://example.com/a") == nil && URLDownload.link(in: "https://") == nil && URLDownload.link(in: "notes") == nil)
     }
 
     @Test

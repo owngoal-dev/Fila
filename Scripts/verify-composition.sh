@@ -24,12 +24,12 @@ fail() { echo "error: $*" >&2; exit 65; }
 shared=(FilaCore FilaLocal FilaSMB FilaWebDAV)
 excluded=(FilaPrivileged FilaApplications FilaMusicLibrary)
 # One string per excluded module that only that module's code contains:
-# the XPC link's class, the LaunchServices private class the catalogue
+# the XPC link's class, the CoreTelephony calls, the LaunchServices private class the catalogue
 # reads, and the MediaLibrary bridge. Checked as bytes, not as symbols,
 # because a stripped Release binary keeps its selector and class-name
 # strings and drops its symbol table.
 markers=(
-    FilaPrivilegedModule DaemonLink
+    FilaPrivilegedModule DaemonLink _CTServerConnection
     FilaApplicationsModule LSApplicationWorkspace MobileInstallation.framework IXAppInstallCoordinator
     FilaMusicLibraryModule NativeMusicLibrary MediaLibrary.sqlitedb
 )

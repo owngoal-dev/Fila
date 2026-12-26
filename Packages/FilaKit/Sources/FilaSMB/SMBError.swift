@@ -1,3 +1,4 @@
+import FilaBackendKit
 import Foundation
 import Network
 import SMBClient
@@ -46,6 +47,15 @@ public enum SMBError: Error, Sendable, Equatable {
     var retiresSession: Bool {
         switch self {
         case .connectionFailed, .timedOut, .disconnected: true
+        default: false
+        }
+    }
+}
+
+extension SMBError: ConnectivityFailure {
+    public var isConnectivityFailure: Bool {
+        switch self {
+        case .connectionFailed, .timedOut: true
         default: false
         }
     }

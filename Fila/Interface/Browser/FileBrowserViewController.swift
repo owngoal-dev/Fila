@@ -34,6 +34,10 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
     private var gridCell: UICollectionView.CellRegistration<BrowserGridCell, FileNode>!
 
     private lazy var clipboardItem = makeClipboardItem { [weak self] in self?.paste(mode: $0) }
+    private lazy var pasteLink = PasteLinkItem(
+        availabilityChanged: { [weak self] in self?.clipboardChanged() },
+        receive: { [weak self] in self?.download(pasted: $0) },
+    )
     private lazy var favoritesMenu = makeCurrentCrumbMenu()
     private lazy var placesMenu = makeCurrentCrumbPlacesMenu()
     private lazy var moreButton = UIBarButtonItem.icon(systemName: "ellipsis", title: String(localized: "More"), menu: makeMoreMenu())
@@ -91,6 +95,7 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        pasteLink.refresh()
         updateChrome()
         _ = session.operations
     }
@@ -196,8 +201,8 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
     }
 
     private var barItems: [UIBarButtonItem] {
-        let showsClipboard = !isEditing && !isTrash && !FileClipboard.shared.isEmpty
-        return [moreItem()] + (showsClipboard ? [clipboardItem] : [])
+        guard !isEditing, !isTrash else { return [moreItem()] }
+        return [moreItem()] + (FileClipboard.shared.isEmpty ? [] : [clipboardItem]) + (pasteLink.isAvailable ? [pasteLink.barItem] : [])
     }
 
     override func search() { presentSearch() }
@@ -450,6 +455,12 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
             excluded: removingNames.union(removedNames.keys),
             revealed: revealedNames,
         )
+    }
+
+    /// The system volume, where a package-installed Fila opens, is read-only; a download goes to Inbox instead.
+    var downloadDirectory: String {
+        guard volume?.isReadOnly == true else { return directory }
+        return session.local.environment.inboxDirectory ?? directory
     }
 
     // MARK: - Footer

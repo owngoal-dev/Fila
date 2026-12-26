@@ -24,35 +24,44 @@ enum FilePresentation {
     }
 
     private static func icon(kind: FileKind, name: String) -> Icon {
+        let artwork = artworkName(kind: kind, name: name)
+        guard artwork == "document" || artwork == "text" && FileFormat.detect(name: name) == .document else { return .artwork(artwork) }
+        let ext = (name as NSString).pathExtension.lowercased()
+        let declared = UTType(filenameExtension: ext).map { !$0.isDynamic } ?? false
+        return declared ? .device(ext) : .artwork("document")
+    }
+
+    /// The bundled artwork for a kind and extension, without asking the system to render anything.
+    static func artworkName(kind: FileKind, name: String) -> String {
         let ext = (name as NSString).pathExtension.lowercased()
         switch kind {
         case .directory:
             switch ext {
-            case "app": return .artwork("application")
-            case "kext", "framework": return .artwork("kext")
-            default: return .artwork("folder")
+            case "app": return "application"
+            case "kext", "framework": return "kext"
+            default: return "folder"
             }
-        case .symbolicLink: return .artwork("broken-link")
-        case .fifo, .socket, .blockDevice, .characterDevice: return .artwork("special")
+        case .symbolicLink: return "broken-link"
+        case .fifo, .socket, .blockDevice, .characterDevice: return "special"
         case .regular, .unknown: break
         }
         switch ext {
-        case "ttf", "ttc", "otf", "dfont": return .artwork("font")
-        case "ips", "crash", "panic", "hang", "spin", "diag": return .artwork("report")
+        case "ttf", "ttc", "otf", "dfont": return "font"
+        case "ips", "crash", "panic", "hang", "spin", "diag": return "report"
+        case "dylib": return "executable"
+        case "dmg": return "archive"
         default: break
         }
-        switch FileFormat.detect(name: name) {
-        case .propertyList: return .artwork("plist")
-        case .machO: return .artwork("executable")
-        case .archive: return .artwork("archive")
-        case .image: return .artwork("image")
-        case .audio: return .artwork("audio")
-        case .video: return .artwork("video")
-        case .pdf: return .artwork("pdf")
-        case .text: return .artwork("text")
-        case .document, .sqlite, .binary, nil:
-            let declared = UTType(filenameExtension: ext).map { !$0.isDynamic } ?? false
-            return declared ? .device(ext) : .artwork("document")
+        return switch FileFormat.detect(name: name) {
+        case .propertyList: "plist"
+        case .machO: "executable"
+        case .archive: "archive"
+        case .image: "image"
+        case .audio: "audio"
+        case .video: "video"
+        case .pdf: "pdf"
+        case .text, .document: "text"
+        case .sqlite, .binary, nil: "document"
         }
     }
 

@@ -63,7 +63,7 @@ final class SaveDestinationViewController: UIViewController {
         confirm: @escaping (URL) -> Void,
     ) {
         self.init(
-            directory: directory ?? URL(fileURLWithPath: FileSession.shared.lastDirectoryPath, isDirectory: true),
+            directory: directory ?? Self.startingDirectory(forSaving: !picksFiles && fileTypes == nil),
             link: link,
             selection: Selection(
                 fileName: fileName,
@@ -92,6 +92,18 @@ final class SaveDestinationViewController: UIViewController {
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError("not supported") }
 
     deinit { work?.cancel() }
+
+    private static func startingDirectory(forSaving: Bool) -> URL {
+        let last = URL(fileURLWithPath: FileSession.shared.lastDirectoryPath, isDirectory: true)
+        guard forSaving, isReadOnly(last), let inbox = FileSession.shared.local.environment.inboxDirectory else { return last }
+        return URL(fileURLWithPath: inbox, isDirectory: true)
+    }
+
+    /// `statfs` follows `/var` and `/tmp` to the writable volume; URL resource values describe the link itself.
+    private static func isReadOnly(_ url: URL) -> Bool {
+        var volume = statfs()
+        return statfs(url.path, &volume) == 0 && volume.f_flags & UInt32(MNT_RDONLY) != 0
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -188,9 +200,9 @@ final class SaveDestinationViewController: UIViewController {
     }
 
     private func refreshActions() {
-        let inTrash = FileActions.isTrashDestination(directory.path)
+        let refusesItems = FileActions.isTrashDestination(directory.path) || Self.isReadOnly(directory)
         let creating = availability == .creatingFolder
-        confirmItem.isEnabled = availability == .ready && !(inTrash && !selection.picksFiles)
+        confirmItem.isEnabled = availability == .ready && !(refusesItems && !selection.picksFiles)
             && (selection.name.map(FilaGuard.isComponent) ?? true)
         cancelItem.isEnabled = !creating
         menuItem.isEnabled = !creating
@@ -207,7 +219,7 @@ final class SaveDestinationViewController: UIViewController {
             UIAction(
                 title: String(localized: "New Folder"),
                 image: UIImage(systemName: "folder.badge.plus"),
-                attributes: availability == .ready && !inTrash ? [] : .disabled,
+                attributes: availability == .ready && !refusesItems ? [] : .disabled,
             ) { [weak self] _ in self?.promptNewFolder() },
         ], [
             UIAction(title: String(localized: "Cancel"), image: UIImage(systemName: "xmark")) { [weak self] _ in self?.cancel() },

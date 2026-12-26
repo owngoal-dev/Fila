@@ -9,5 +9,8 @@ public final class FilaPrivilegedModule: NSObject, BackendModule {
 
     public func register(with registration: BackendRegistration) throws {
         try registration.provide(PrivilegedFileAccess.self, DaemonLink() as any PrivilegedFileAccess)
+        if LocalFileService.processReach == .user, let bundleIdentifier = Bundle.main.bundleIdentifier {
+            NetworkAccess.allow(bundleIdentifier: bundleIdentifier)
+        }
     }
 }

@@ -1,6 +1,7 @@
 import FilaBackendKit
 import FilaFormats
 import FilaProtocol
+import FilaRemote
 import Foundation
 
 enum FailureMessage {
@@ -11,7 +12,22 @@ enum FailureMessage {
         case let refusal as TransferRefusal: message(for: refusal)
         case let shortfall as TransferShortfall: message(for: shortfall)
         case let write as WriteFailure: message(for: write)
+        case let download as URLDownload.Failure: message(for: download)
+        case let connection as any ConnectivityFailure where connection.isConnectivityFailure && NetworkReachability.shared.isDenied: networkDenied
         default: error.localizedDescription
+        }
+    }
+
+    private static var networkDenied: String {
+        String(localized: "Fila is not allowed to use the network. Allow wireless data for Fila in Settings, then try again.")
+    }
+
+    private static func message(for download: URLDownload.Failure) -> String {
+        switch download {
+        case .unsupportedScheme: String(localized: "Only http and https links can be downloaded.")
+        case let .httpStatus(status): String(localized: "The server answered with an error (HTTP \(status)). Check the link and try again.")
+        case .noBody: String(localized: "The server sent nothing to download. Check the link and try again.")
+        case .networkDenied: networkDenied
         }
     }
 

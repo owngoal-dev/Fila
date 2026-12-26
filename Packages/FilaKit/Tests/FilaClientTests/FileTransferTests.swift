@@ -83,14 +83,14 @@ struct FileTransferTests {
     }
 
     @Test
-    func `A staged source counts both legs and leaves the staging directory empty`() async throws {
+    func `A staged source counts each byte once and leaves the staging directory empty`() async throws {
         let big = plantTree()
         let progress = CancelableLog<TransferProgressReport>()
         let outcome = try await run(request(["tree"], mode: .copy, source: StagedService(inner: adapter(source))), progress: progress)
         #expect(outcome.succeeded)
         expectTree(in: destination, under: "tree", big: big)
         let last = try #require(progress.reports.last)
-        #expect(last.bytesTotal == 2 * Int64(big.count + 5) && last.bytesDone == last.bytesTotal && names(stagingScratch).isEmpty)
+        #expect(last.bytesTotal == Int64(big.count + 5) && last.bytesDone == last.bytesTotal && names(stagingScratch).isEmpty)
     }
 
     @Test
@@ -116,6 +116,21 @@ struct FileTransferTests {
         #expect(try shortfall.skipped == [ServicePath("tree/pointer")] && shortfall.retained.isEmpty)
         expectTree(in: destination, under: "tree", big: big)
         #expect(!names(destination, "tree").contains("pointer"))
+    }
+
+    @Test
+    func `A chosen file name applies to the copy, and follows a link to its file`() async throws {
+        source.file("a.txt", contents: "alpha")
+        #expect(symlink(source.path("a.txt"), source.path("pointer")) == 0)
+        for name in ["a.txt", "pointer"] {
+            let outcome = try await run(TransferRequest(
+                source: TransferSource(backend: BackendID("a"), service: StagedService(inner: adapter(source)), paths: [ServicePath(name)]),
+                destination: TransferDestination(backend: BackendID("b"), service: adapter(destination), directory: .root),
+                mode: .copy, policy: .failIfExists, fileName: "saved-" + name,
+            ))
+            #expect(outcome.failure == nil && contents(destination, "saved-" + name) == Data("alpha".utf8))
+        }
+        #expect(names(destination) == ["saved-a.txt", "saved-pointer"])
     }
 
     @Test

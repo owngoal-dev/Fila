@@ -99,15 +99,14 @@ struct DeleteItemIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         let asked = try IntentSupport.path(path)
         let target = try await IntentSupport.details(of: asked).path
-        let permanent = permanently || !FileActions.backendHasTrash
-        if permanent {
+        if permanently {
             try await confirm("Permanently delete \(target)? This cannot be undone.")
         } else {
             try await confirm("Move \(target) to the trash?")
         }
         try await IntentSupport.job(
-            JobRequest(kind: .delete, sources: [target], useTrash: !permanent),
-            kind: permanent ? .delete : .trash,
+            JobRequest(kind: .delete, sources: [target], useTrash: !permanently),
+            kind: permanently ? .delete : .trash,
             subtitle: OperationCenter.describe([target]),
             announcing: [(asked as NSString).deletingLastPathComponent],
         )

@@ -92,6 +92,7 @@ else
     for entitlement in platform-application com.apple.private.security.no-sandbox \
         com.apple.private.security.storage.AppBundles com.apple.private.security.storage.AppDataContainers \
         com.apple.private.InstallCoordination.allowed com.apple.private.InstallCoordination.uninstall \
+        com.apple.CommCenter.fine-grained com.apple.Pasteboard.paste-unchecked \
         wiki.qaq.fila.client com.apple.security.exception.mach-lookup.global-name
     do
         grep -Fq "$entitlement" <<<"$entitlements" \

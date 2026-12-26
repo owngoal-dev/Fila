@@ -252,8 +252,7 @@ final class FileSession {
     var sortAscending: Bool { local.sortAscending }
     var foldersFirst: Bool { local.foldersFirst }
     var trashDirectory: String? {
-        guard let hello, hello.backend != .local(reach: .container) else { return nil }
-        return local.trashDirectory(backend: hello.backend)
+        hello.map { local.trashDirectory(backend: $0.backend) }
     }
 
     func setLastDirectory(_ path: String) {

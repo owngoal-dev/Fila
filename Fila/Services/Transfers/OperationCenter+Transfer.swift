@@ -10,6 +10,7 @@ extension OperationCenter {
         into destination: FileLocation,
         mode: TransferMode,
         policy: PublishPolicy,
+        fileName: String? = nil,
     ) async -> TransferOutcome {
         let local = session.local
         if sources.allSatisfy({ $0.backend == local.id }) {
@@ -17,36 +18,35 @@ extension OperationCenter {
         }
         let backends = BackendComposition.fileBackends
         return await run(
-            names: sources.map { $0.path.name ?? "" },
+            kind: mode == .copy && destination.backend == local.id ? .download : nil,
+            names: fileName.map { [$0] } ?? sources.map { $0.path.name ?? "" },
             logged: sources.map { "\($0.backend):\($0.path)" },
             sourceDirectories: [],
             into: destination,
             mode: mode,
             policy: policy,
+            fileName: fileName,
         ) { try await Self.source(for: sources, in: backends) }
     }
 
-    func transfer(
-        _ sources: [FileLocation],
-        intoLocalDirectory directory: String,
-        mode: TransferMode,
-        policy: PublishPolicy,
-    ) async -> TransferOutcome {
-        guard let destinationService = session.local.service(rootedAt: directory) as? any WritableFileService else {
-            return Self.failed(TransferRefusal.destinationNotWritable)
+    /// Downloads to `folder`, a temporary folder the caller removes.
+    func fetch(_ sources: [FileLocation], into folder: URL, fileName: String? = nil) async throws {
+        guard let service = session.local.service(rootedAt: folder.path) as? any WritableFileService else {
+            throw TransferRefusal.destinationNotWritable
         }
         let backends = BackendComposition.fileBackends
-        return await run(
+        let outcome = await run(
+            kind: .download,
             names: sources.map { $0.path.name ?? "" },
             logged: sources.map { "\($0.backend):\($0.path)" },
             sourceDirectories: [],
             into: FileLocation(backend: BackendID("local-directory"), path: .root),
-            destinationService: destinationService,
-            destinationDisplayName: (directory as NSString).lastPathComponent,
-            extraAffected: [directory],
-            mode: mode,
-            policy: policy,
+            temporaryService: service,
+            mode: .copy,
+            policy: .failIfExists,
+            fileName: fileName,
         ) { try await Self.source(for: sources, in: backends) }
+        if let failure = outcome.failure { throw outcome.wasCancelled ? CancellationError() : failure }
     }
 
     func transfer(
@@ -90,27 +90,27 @@ extension OperationCenter {
     }
 
     private func run(
+        kind: Kind? = nil,
         names: [String],
         logged: [String],
         sourceDirectories: [String],
         into destination: FileLocation,
-        destinationService: (any WritableFileService)? = nil,
-        destinationDisplayName: String? = nil,
-        extraAffected: [String] = [],
+        temporaryService: (any WritableFileService)? = nil,
         mode: TransferMode,
         policy: PublishPolicy,
+        fileName: String? = nil,
         source: @escaping @Sendable () async throws -> TransferSource,
     ) async -> TransferOutcome {
         let backends = BackendComposition.fileBackends
         let local = session.local
-        var affected = sourceDirectories + extraAffected
+        var affected = sourceDirectories
         if destination.backend == local.id {
             affected.append(local.absolutePath(destination.path))
         }
-        let destinationName = destinationDisplayName ?? backends.first { $0.id == destination.backend }.map { backend in
+        let destinationName = temporaryService != nil ? nil : backends.first { $0.id == destination.backend }.map { backend in
             destination.path.isRoot ? backend.root.displayName : backend.root.displayName + "/" + destination.path.description
         } ?? destination.path.description
-        let kind: Kind = mode == .move ? .move : .copy
+        let kind = kind ?? (mode == .move ? .move : .copy)
         let box = OutcomeBox()
 
         let verdict: FilaFailure = await withTaskCancellationHandler { await withCheckedContinuation { continuation in
@@ -127,9 +127,10 @@ extension OperationCenter {
                 let outcome = await Self.execute(
                     source,
                     into: destination,
-                    destinationService: destinationService,
+                    temporaryService: temporaryService,
                     mode: mode,
                     policy: policy,
+                    fileName: fileName,
                     backends: backends,
                     session: self.session,
                 ) { progress in
@@ -145,11 +146,7 @@ extension OperationCenter {
                 for location in outcome.affected {
                     backends.first { $0.id == location.backend }?.invalidate([location.path])
                 }
-                if let failure = outcome.failure {
-                    if failure is CancellationError { throw CancellationError() }
-                    if let known = failure as? FilaFailure { throw known }
-                    throw FilaFailure(code: .operationFailed, path: Self.failedPath(failure))
-                }
+                if let failure = outcome.failure { throw failure }
             }
         } } onCancel: {
             Task { @MainActor [weak self] in
@@ -172,17 +169,18 @@ extension OperationCenter {
     private static func execute(
         _ makeSource: () async throws -> TransferSource,
         into destination: FileLocation,
-        destinationService overrideService: (any WritableFileService)? = nil,
+        temporaryService: (any WritableFileService)?,
         mode: TransferMode,
         policy: PublishPolicy,
+        fileName: String?,
         backends: [any FileBackend],
         session: FileSession,
         progress: @escaping @Sendable (TransferProgressReport) -> Void,
     ) async -> TransferOutcome {
         let destinationService: any WritableFileService
         do {
-            if let overrideService {
-                destinationService = overrideService
+            if let temporaryService {
+                destinationService = temporaryService
             } else {
                 guard let destinationBackend = backends.first(where: { $0.id == destination.backend }) else {
                     return failed(TransferRefusal.nothingToTransfer)
@@ -200,6 +198,7 @@ extension OperationCenter {
                 destination: TransferDestination(backend: destination.backend, service: destinationService, directory: destination.path),
                 mode: mode,
                 policy: policy,
+                fileName: fileName,
             )
             return await FileTransfer.run(request, staging: staging, progress: progress)
         } catch {
@@ -207,7 +206,7 @@ extension OperationCenter {
         }
     }
 
-    private static func failedPath(_ failure: Error) -> String? {
+    static func failedPath(_ failure: Error) -> String? {
         switch failure {
         case let refusal as TransferRefusal:
             switch refusal {

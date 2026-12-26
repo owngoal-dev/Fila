@@ -11,6 +11,18 @@ public enum LocalBackend: Sendable, Equatable {
 public enum LocalReach: Sendable, Equatable {
     case container
     case user
+
+    /// The folder that holds the trash without `filad`: `/private/var` and a container's top level refuse new items.
+    public var trashBase: String {
+        switch self {
+        case .container: Self.documentsDirectory
+        case .user: "/private/var/mobile"
+        }
+    }
+
+    static var documentsDirectory: String {
+        NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true).first ?? NSHomeDirectory() + "/Documents"
+    }
 }
 
 public struct LocalHello: Sendable {

@@ -57,6 +57,8 @@ extension OperationCenter {
         var undo: Undo?
         var feedback: Feedback = .automatic
         var skippedItems: Int64 = 0
+        /// Explains a failure that has no `FilaFailure` code of its own.
+        var failureMessage: String?
         var whenFinished: ((FilaFailure) -> Void)?
 
         var logged: String { logSubject ?? subtitle }
@@ -80,6 +82,14 @@ extension OperationCenter {
             guard case let .finished(failure) = state,
                   failure.code != .success, failure.code != .cancelled else { return nil }
             return failure
+        }
+
+        var failureSummary: String? { failure.map { failureMessage ?? FailureText.summary(for: $0) } }
+
+        @MainActor var completionNotice: String {
+            guard kind == .download, let inbox = FileSession.shared.local.environment.inboxDirectory,
+                  affected == [inbox] else { return kind.completionTitle }
+            return String(localized: "Downloaded to Inbox")
         }
 
         var isCancellable: Bool { isRunning && control != nil && !kind.isInstant }

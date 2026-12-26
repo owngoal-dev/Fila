@@ -39,12 +39,15 @@ public struct TransferRequest: Sendable {
     public let destination: TransferDestination
     public let mode: TransferMode
     public let policy: PublishPolicy
+    /// Set to copy a single file under this name, following it if it is a link.
+    public let fileName: String?
 
-    public init(source: TransferSource, destination: TransferDestination, mode: TransferMode, policy: PublishPolicy) {
+    public init(source: TransferSource, destination: TransferDestination, mode: TransferMode, policy: PublishPolicy, fileName: String? = nil) {
         self.source = source
         self.destination = destination
         self.mode = mode
         self.policy = policy
+        self.fileName = fileName
     }
 
     public var isSameBackend: Bool { source.backend == destination.backend }
@@ -138,8 +141,11 @@ private final class Meter: @unchecked Sendable {
     private var itemsTotal: Int64 = 0
     private var currentName = ""
     private var planning = true
+    private let legs: Int64
 
-    init(report: @escaping @Sendable (TransferProgressReport) -> Void) {
+    /// `legs` is how many times each byte is carried; reports count it once.
+    init(legs: Int64, report: @escaping @Sendable (TransferProgressReport) -> Void) {
+        self.legs = legs
         self.report = report
     }
 
@@ -163,7 +169,7 @@ private final class Meter: @unchecked Sendable {
         lock.lock()
         body()
         let snapshot = TransferProgressReport(
-            bytesDone: bytesDone, bytesTotal: bytesTotal,
+            bytesDone: bytesDone / legs, bytesTotal: bytesTotal,
             itemsDone: itemsDone, itemsTotal: itemsTotal,
             currentName: currentName, planning: planning,
         )
@@ -195,6 +201,8 @@ private final class Run {
     private let request: TransferRequest
     private let staging: URL
     private let meter: Meter
+    /// Neither end is on this device, so every byte is downloaded and then uploaded.
+    private let relays: Bool
 
     private var steps: [Step] = []
     private var shortfall = TransferShortfall()
@@ -206,7 +214,8 @@ private final class Run {
     init(request: TransferRequest, staging: URL, progress: @escaping @Sendable (TransferProgressReport) -> Void) {
         self.request = request
         self.staging = staging
-        meter = Meter(report: progress)
+        relays = !(request.source.service is any DescriptorFileService) && !(request.destination.service is any DescriptorFileService)
+        meter = Meter(legs: relays ? 2 : 1, report: progress)
     }
 
     func execute() async -> TransferOutcome {
@@ -262,27 +271,26 @@ private final class Run {
         }
     }
 
-    private var legsPerFile: Int64 {
-        request.source.service is any DescriptorFileService ? 1 : 2
-    }
-
     private func plan() async throws {
         let source = request.source.service
         for root in request.source.paths {
             try Task.checkCancellation()
-            let target = try request.destination.directory.appending(root.name ?? "")
+            let target = try request.destination.directory.appending(request.fileName ?? root.name ?? "")
             let entry = try await source.details(root)
-            switch entry.kind {
-            case .file:
+            if isCarried(entry.kind) {
                 append(.file(source: root, target: target, size: entry.size ?? 0, modified: entry.modified))
-            case .directory:
+            } else if entry.kind == .directory {
                 append(.directory(source: root, target: target))
                 try await walk(root, into: target)
-            case .symbolicLink, .other:
+            } else {
                 shortfall.skipped.append(root)
             }
         }
         guard !steps.isEmpty else { throw shortfall }
+    }
+
+    private func isCarried(_ kind: FileEntry.Kind) -> Bool {
+        kind == .file || request.fileName != nil && kind == .symbolicLink(resolved: .file)
     }
 
     private func walk(_ directory: ServicePath, into target: ServicePath) async throws {
@@ -316,7 +324,7 @@ private final class Run {
             sourceDirectories.append(source)
             meter.addPlanned(items: 1, bytes: 0)
         case let .file(_, _, size, _):
-            meter.addPlanned(items: 1, bytes: size * legsPerFile)
+            meter.addPlanned(items: 1, bytes: size)
             meter.beginItem(name: step.source.name ?? "")
         }
     }
@@ -378,13 +386,17 @@ private final class Run {
             close(descriptor)
             if let stagingFile { unlink(stagingFile.path) }
         }
-        try await request.destination.service.writeFile(
-            from: descriptor, size: size, to: target, policy: request.policy, progress: meter.legCounter(),
-        )
+        // A staged file bound for this device was already counted while it downloaded.
+        let countsWrite = stagingFile == nil || relays
+        let count = meter.legCounter()
+        try await request.destination.service.writeFile(from: descriptor, size: size, to: target, policy: request.policy) {
+            if countsWrite { count($0) }
+        }
         let published = try await request.destination.service.details(target)
         guard let found = published.size, found != size else { return size }
         let current = try? await request.source.service.details(source)
-        guard current?.kind == .file, current?.size == found else {
+        // A followed link reports its own size, not its file's.
+        guard let current, isCarried(current.kind), current.size == found || current.kind != .file else {
             throw TransferRefusal.sizeMismatch(target, expected: size, found: found)
         }
         return found

@@ -24,6 +24,11 @@
         func confirmPermanentDeletion(from presenter: UIViewController, title: String, message: String, confirmTitle: String, confirmed: @escaping () -> Void)
         func failureText(for error: Error) -> String
         func makeWorkspace() async throws -> URL
+        /// Downloads one file into a workspace as a background task.
+        func fetch(_ item: FileLocation, into workspace: URL, named name: String) async throws
+        /// Saves one file on this device as a background task and reports the result.
+        func save(_ item: FileLocation, as name: String, into directory: String, from presenter: UIViewController)
+        /// Fila's own artwork for the file name extension; never a preview of the contents.
         func fileIcon(named name: String, isDirectory: Bool) -> UIImage?
         func rootArtwork(for root: BackendRoot) -> UIImage?
         func withProgress<T: Sendable>(

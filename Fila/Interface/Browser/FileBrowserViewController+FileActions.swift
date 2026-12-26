@@ -2,6 +2,7 @@ import FilaBackendKit
 import FilaBackendUI
 import FilaClient
 import FilaProtocol
+import FilaRemote
 import UIKit
 
 extension FileBrowserViewController {
@@ -128,8 +129,7 @@ extension FileBrowserViewController {
             ) { _ in TransfersViewController.presentAsSheet() })
         }
         tools.append(settingsMenuElement)
-        let destructive: [UIMenuElement] = (isTrash || FileActions.backendHasTrash) ? [emptyTrashAction()] : []
-        return FilaMenu.groups(creation, actions, display, tools, destructive)
+        return FilaMenu.groups(creation, actions, display, tools, [emptyTrashAction()])
     }
 
     private func layoutToggleAction() -> UIAction {
@@ -336,20 +336,23 @@ extension FileBrowserViewController {
         presentAsSheet(UINavigationController(rootViewController: picker))
     }
 
-    func promptDownload() {
+    func download(pasted text: String) {
+        guard let url = URLDownload.link(in: text) else { return promptDownload(initial: text) }
+        session.operations.download(url, into: downloadDirectory)
+    }
+
+    func promptDownload(initial: String = "https://") {
         prompt(
             title: String(localized: "Download from URL"),
-            message: String(localized: "Enter an http or https URL. The file is saved in this folder."),
+            message: downloadDirectory == directory
+                ? String(localized: "Enter an http or https URL. The file is saved in this folder.")
+                : String(localized: "Enter an http or https URL. This folder is read-only, so the file is saved in Inbox."),
             placeholder: String(localized: "URL"),
-            initial: "https://",
+            initial: initial,
             confirm: String(localized: "Download"),
         ) { [weak self] text in
-            guard let self,
-                  let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-                  url.host?.isEmpty == false else { return }
-            let center = session.operations
-            center.download(url, into: directory)
+            guard let self, let url = URLDownload.link(in: text) else { return }
+            session.operations.download(url, into: downloadDirectory)
         }
     }
 

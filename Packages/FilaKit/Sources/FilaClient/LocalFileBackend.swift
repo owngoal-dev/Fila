@@ -323,6 +323,7 @@ public class LocalFileBackend: FileBackend {
             rows[preset] = SidebarRow(id: LocalFileBackend.placeID(preset), location: location(path), path: path, kind: kind)
         }
         if let inbox = environment.inboxDirectory { offer(.inbox, inbox, .inbox) }
+        offer(.trash, trashDirectory(backend: backend), .trash, checked: false)
         if case .local(.container) = backend {
             offer(.root, rootPath, .home, checked: false)
             return rows
@@ -331,7 +332,6 @@ public class LocalFileBackend: FileBackend {
         if case let .daemon(installRoot) = backend, !installRoot.isEmpty { offer(.bootstrap, installRoot, .bootstrap) }
         offer(.mobile, "/var/mobile", .home)
         offer(.pictures, "/var/mobile/Media/DCIM", .pictures)
-        offer(.trash, trashDirectory(backend: backend), .trash, checked: false)
         return rows
     }
 
@@ -343,10 +343,10 @@ public class LocalFileBackend: FileBackend {
     }
 
     public static func trashDirectory(backend: LocalBackend, volume: String) -> String {
-        if case let .daemon(installRoot) = backend, !installRoot.isEmpty {
-            return FilaTrash.directory(under: installRoot)
+        switch backend {
+        case let .daemon(installRoot): FilaTrash.directory(under: installRoot.isEmpty ? volume : installRoot)
+        case let .local(reach): FilaTrash.directory(under: reach.trashBase)
         }
-        return FilaTrash.directory(under: volume)
     }
 
     private func location(_ path: ServicePath) -> BackendLocation {
@@ -379,17 +379,12 @@ public final class SandboxedLocalFileBackend: LocalFileBackend {
     ) {
         super.init(
             access: access,
-            rootPath: (documents ?? SandboxedLocalFileBackend.documentsDirectory()).path,
+            rootPath: documents?.path ?? LocalReach.documentsDirectory,
             displayName: "Documents",
             artworkName: "folder",
             storage: storage,
             environment: environment,
             defaultFavorites: [],
         )
-    }
-
-    static func documentsDirectory() -> URL {
-        let paths = NSSearchPathForDirectoriesInDomains(.documentDirectory, .userDomainMask, true)
-        return URL(fileURLWithPath: paths.first ?? NSHomeDirectory() + "/Documents", isDirectory: true)
     }
 }

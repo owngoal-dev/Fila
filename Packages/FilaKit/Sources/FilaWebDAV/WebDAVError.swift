@@ -1,3 +1,4 @@
+import FilaBackendKit
 import Foundation
 
 public enum WebDAVError: Error, Sendable, Equatable {
@@ -45,6 +46,15 @@ public enum WebDAVError: Error, Sendable, Equatable {
             return false
         default:
             return true
+        }
+    }
+}
+
+extension WebDAVError: ConnectivityFailure {
+    public var isConnectivityFailure: Bool {
+        switch self {
+        case .connectionFailed, .timedOut: true
+        default: false
         }
     }
 }

@@ -54,6 +54,23 @@ struct TrashTests {
     }
 
     @Test
+    func `A trash base holds what is deleted, and Put Back finds an app container that moved`() throws {
+        let scratch = Scratch(), base = scratch.directory("base"), file = scratch.file("item", contents: "kept")
+        let operations = FileOperations(bootstrapRoot: "", trashBase: base)
+        let run = { (req: JobRequest) in FileJob(request: req, operations: operations).run { _ in } }
+        let trashed = FilaTrash.directory(under: base) + "/item"
+        #expect(run(JobRequest(kind: .delete, sources: [file], useTrash: true)).code == .success)
+        #expect(!exists(file) && exists(trashed))
+        #expect(run(JobRequest(kind: .restore, sources: [trashed])).code == .success)
+        #expect(try String(contentsOfFile: file, encoding: .utf8) == "kept" && !exists(trashed))
+
+        let old = "/a/Application/0B1D7C0E-0000-4000-8000-000000000001", new = "/a/Application/0B1D7C0E-0000-4000-8000-000000000002"
+        #expect(FilaTrash.origin(old + "/Documents/x", movedInto: new) == new + "/Documents/x")
+        #expect(FilaTrash.origin("/a/Application/notes/x", movedInto: new) == "/a/Application/notes/x")
+        #expect(FilaTrash.origin("/var/mobile/x", movedInto: new) == "/var/mobile/x")
+    }
+
+    @Test
     func `Restore refuses malformed origins, missing records, and paths outside a provider root`() throws {
         let scratch = Scratch(), root = scratch.directory("root"), trash = scratch.directory("root/.fila-trash")
         let file = scratch.file("root/.fila-trash/item")

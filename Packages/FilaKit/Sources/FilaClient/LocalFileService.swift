@@ -6,7 +6,7 @@ import FilaProtocol
 import Foundation
 
 public final class LocalFileService: LocalFileAccess, @unchecked Sendable {
-    private let operations = FileOperations(bootstrapRoot: "")
+    private let operations = FileOperations(bootstrapRoot: "", trashBase: LocalFileService.processReach.trashBase)
     private let listings = ListingRegistry()
     private let queue = DispatchQueue(label: "wiki.qaq.fila.local", qos: .userInitiated)
     private let jobQueue = DispatchQueue(label: "wiki.qaq.fila.local.jobs", qos: .utility)

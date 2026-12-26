@@ -1,5 +1,6 @@
 import FilaBackendKit
 @testable import FilaClient
+import FilaProtocol
 import Foundation
 import Testing
 
@@ -241,9 +242,10 @@ struct LocalFileBackendPreferencesTests {
             access: LocalFileService(), rootPath: scratch.root, displayName: "Scratch", artworkName: "folder",
             storage: MemoryStorage(), environment: .init(inboxDirectory: inbox, trashVolume: scratch.root), defaultFavorites: [],
         )
-        var rows = backend.availablePlaces(backend: .local(reach: .user))
+        var rows = backend.availablePlaces(backend: .daemon(installRoot: ""))
         #expect(rows[.root]?.kind == .root && rows[.bootstrap] == nil && rows[.inbox]?.path?.description == "inbox" && rows[.mobile] == nil && rows[.trash]?.kind == .trash)
-        #expect(backend.trashDirectory(backend: .local(reach: .user)).hasPrefix(scratch.root))
+        #expect(backend.trashDirectory(backend: .daemon(installRoot: "")).hasPrefix(scratch.root))
+        #expect(backend.trashDirectory(backend: .local(reach: .user)) == "/private/var/mobile/.fila-trash")
 
         let jb = scratch.path("jb")
         rows = backend.availablePlaces(backend: .daemon(installRoot: jb))
@@ -257,10 +259,20 @@ struct LocalFileBackendPreferencesTests {
         rows = backend.availablePlaces(backend: .local(reach: .container))
         #expect(Set(rows.keys) == [.root, .inbox] && rows[.root]?.kind == .home)
 
-        backend.handshakeLanded(LocalHello(protocolVersion: 1, backend: .local(reach: .user)))
+        backend.handshakeLanded(LocalHello(protocolVersion: 1, backend: .daemon(installRoot: "")))
         try backend.setPresetOrder([.trash, .inbox, .root])
         try backend.setPreset(.inbox, enabled: false)
         #expect(backend.sidebar().places.map(\.id) == [LocalFileBackend.placeID(.trash), LocalFileBackend.placeID(.root)])
+    }
+
+    @Test
+    func `A sandboxed app keeps its trash in Documents, where it may write, and offers it as a place`() throws {
+        let backend = SandboxedLocalFileBackend(
+            access: LocalFileService(), storage: MemoryStorage(), environment: .init(inboxDirectory: nil, trashVolume: "/private/var"),
+        )
+        let row = try #require(backend.availablePlaces(backend: .local(reach: .container))[.trash])
+        #expect(row.kind == .trash && row.path?.description == FilaTrash.directoryName)
+        #expect(try backend.trashDirectory(backend: .local(reach: .container)) == backend.absolutePath(ServicePath(FilaTrash.directoryName)))
     }
 
     @Test
