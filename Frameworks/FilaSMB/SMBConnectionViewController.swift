@@ -1,4 +1,3 @@
-import AlertController
 import FilaCore
 import UIKit
 
@@ -273,30 +272,22 @@ final class SMBConnectionViewController: UITableViewController {
     }
 
     private func shareChoice(_ shares: [String]) -> UIViewController {
-        AlertViewController(
-            title: .init(String(localized: "Choose Share", bundle: bundle)),
-            message: .init(
-                shares.isEmpty
-                    ? String(localized: "This account has no listed shares. Type the share name instead.", bundle: bundle)
-                    : String(localized: "Shared folders available to this account.", bundle: bundle),
-            ),
-        ) { [weak self] context in
-            let choices = Array(shares.prefix(24))
-            let cancel = {
-                context.addAction(title: .init(String(localized: "Cancel", bundle: SMBBackend.bundle))) { context.dispose() }
-            }
-            if choices.count < 2 { cancel() }
-            for share in choices {
-                context.addAction(title: .init(share), attribute: .accent) {
-                    context.dispose {
-                        self?.profile.share = share
-                        self?.tableView.reloadData()
-                        self?.refreshSaveButton()
-                    }
-                }
-            }
-            if choices.count >= 2 { cancel() }
+        let alert = UIAlertController(
+            title: String(localized: "Choose Share", bundle: bundle),
+            message: shares.isEmpty
+                ? String(localized: "This account has no listed shares. Type the share name instead.", bundle: bundle)
+                : String(localized: "Shared folders available to this account.", bundle: bundle),
+            preferredStyle: .alert,
+        )
+        for share in shares.prefix(24) {
+            alert.addAction(UIAlertAction(title: share, style: .default) { [weak self] _ in
+                self?.profile.share = share
+                self?.tableView.reloadData()
+                self?.refreshSaveButton()
+            })
         }
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel", bundle: bundle), style: .cancel))
+        return alert
     }
 
     private func passwordForConnecting() -> String? {
@@ -338,15 +329,17 @@ final class SMBConnectionViewController: UITableViewController {
     private func offerSavingUnreached(_ saving: SMBProfile, error: Error) {
         let reason = BackendScreens.shell?.failureText(for: error) ?? error.localizedDescription
         let bundle = bundle
-        let alert = AlertViewController(
-            title: .init(String(localized: "Unable to Connect", bundle: bundle)),
-            message: .init(String(localized: "\(reason)\n\nSave the share anyway? It can be opened later when the server is reachable.", bundle: bundle)),
-        ) { [weak self] context in
-            context.addAction(title: .init(String(localized: "Cancel", bundle: bundle))) { context.dispose() }
-            context.addAction(title: .init(String(localized: "Save Anyway", bundle: bundle)), attribute: .accent) {
-                context.dispose { Task { @MainActor in await self?.commit(saving) } }
-            }
+        let alert = UIAlertController(
+            title: String(localized: "Unable to Connect", bundle: bundle),
+            message: String(localized: "\(reason)\n\nSave the share anyway? It can be opened later when the server is reachable.", bundle: bundle),
+            preferredStyle: .alert,
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel", bundle: bundle), style: .cancel))
+        let save = UIAlertAction(title: String(localized: "Save Anyway", bundle: bundle), style: .default) { [weak self] _ in
+            Task { @MainActor in await self?.commit(saving) }
         }
+        alert.addAction(save)
+        alert.preferredAction = save
         present(alert, animated: true)
     }
 

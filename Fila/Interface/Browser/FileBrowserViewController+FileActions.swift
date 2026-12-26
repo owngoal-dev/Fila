@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendKit
 import FilaBackendUI
 import FilaClient
@@ -306,11 +305,11 @@ extension FileBrowserViewController {
         guard !isTrash else { return }
         recordDirectoryUse()
         prompt(
-            title: template == .directory ? String.LocalizationValue("New Folder") : String.LocalizationValue("New Text File"),
-            message: String.LocalizationValue("Enter a name for the new item in this folder."),
-            placeholder: template == .directory ? String.LocalizationValue("Folder name") : String.LocalizationValue("File name"),
+            title: template == .directory ? String(localized: "New Folder") : String(localized: "New Text File"),
+            message: String(localized: "Enter a name for the new item in this folder."),
+            placeholder: template == .directory ? String(localized: "Folder name") : String(localized: "File name"),
             initial: template == .directory ? "" : String(localized: "Untitled.txt"),
-            confirm: String.LocalizationValue("Create"),
+            confirm: String(localized: "Create"),
         ) { [weak self] name in
             guard let self, !name.isEmpty else { return }
             guard FileActions.isItemName(name) else { return FileActions.refuseName(name) }
@@ -322,11 +321,11 @@ extension FileBrowserViewController {
     func promptCreateLink() {
         let picker = SaveDestinationViewController(picksFiles: true, link: session.link) { [weak self] target in
             self?.prompt(
-                title: String.LocalizationValue("New Symbolic Link"),
-                message: String.LocalizationValue("Enter a name for the link to the item you chose."),
-                placeholder: String.LocalizationValue("Link name"),
+                title: String(localized: "New Symbolic Link"),
+                message: String(localized: "Enter a name for the link to the item you chose."),
+                placeholder: String(localized: "Link name"),
                 initial: target.lastPathComponent,
-                confirm: String.LocalizationValue("Create"),
+                confirm: String(localized: "Create"),
             ) { [weak self] name in
                 guard let self, !name.isEmpty else { return }
                 guard FileActions.isItemName(name) else { return FileActions.refuseName(name) }
@@ -339,11 +338,11 @@ extension FileBrowserViewController {
 
     func promptDownload() {
         prompt(
-            title: String.LocalizationValue("Download from URL"),
-            message: String.LocalizationValue("Enter an http or https URL. The file is saved in this folder."),
-            placeholder: String.LocalizationValue("URL"),
+            title: String(localized: "Download from URL"),
+            message: String(localized: "Enter an http or https URL. The file is saved in this folder."),
+            placeholder: String(localized: "URL"),
             initial: "https://",
-            confirm: String.LocalizationValue("Download"),
+            confirm: String(localized: "Download"),
         ) { [weak self] text in
             guard let self,
                   let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -376,21 +375,22 @@ extension FileBrowserViewController {
     }
 
     private func prompt(
-        title: String.LocalizationValue,
-        message: String.LocalizationValue,
-        placeholder: String.LocalizationValue,
+        title: String,
+        message: String,
+        placeholder: String,
         initial: String,
-        confirm: String.LocalizationValue,
+        confirm: String,
         handler: @escaping (String) -> Void,
     ) {
-        present(AlertInputViewController(
+        present(UIAlertController.input(
             title: title,
             message: message,
             placeholder: placeholder,
             text: initial,
-            doneButtonText: confirm,
+            confirmTitle: confirm,
+            literal: true,
             onConfirm: handler,
-        ).typingLiterally(), animated: true)
+        ), animated: true)
     }
 
     private func run(_ body: @escaping (any LocalFileAccess) async throws -> Void) {

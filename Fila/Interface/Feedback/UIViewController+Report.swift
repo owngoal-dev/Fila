@@ -1,4 +1,3 @@
-import AlertController
 import FilaProtocol
 import UIKit
 
@@ -11,10 +10,10 @@ extension UIViewController {
     }
 
     func presentMessage(_ title: String, message: String) {
-        let alert = AlertViewController(title: .init(title), message: .init(message)) { context in
-            context.allowSimpleDispose()
-            context.addAction(title: String.LocalizationValue("OK"), attribute: .accent) { context.dispose() }
-        }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        let ok = UIAlertAction(title: String(localized: "OK"), style: .default)
+        alert.addAction(ok)
+        alert.preferredAction = ok
         present(alert, animated: true)
     }
 }

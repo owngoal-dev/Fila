@@ -1,4 +1,3 @@
-import AlertController
 import CoreImage.CIFilterBuiltins
 import FilaBackendUI
 import FilaRemote
@@ -168,34 +167,34 @@ final class FileSharingViewController: UIViewController {
     }
 
     private func edit(_ row: Row) {
-        let title: String.LocalizationValue
-        let message: String.LocalizationValue
-        let placeholder: String.LocalizationValue
+        let title: String
+        let message: String
+        let placeholder: String
         let value: String
         switch row {
         case .userName:
-            title = "User Name"
-            message = "Anyone connecting must enter this name."
-            placeholder = "User Name"
+            title = String(localized: "User Name")
+            message = String(localized: "Anyone connecting must enter this name.")
+            placeholder = String(localized: "User Name")
             value = AppPreferences.shared.serverUsername
         case .password:
-            title = "Password"
-            message = "Anyone connecting must enter this password. Leave it empty to generate a new one."
-            placeholder = "Password"
+            title = String(localized: "Password")
+            message = String(localized: "Anyone connecting must enter this password. Leave it empty to generate a new one.")
+            placeholder = String(localized: "Password")
             value = AppPreferences.shared.serverPassword
         case .port:
-            title = "Port"
-            message = "Enter a port from 1024 to 65535."
-            placeholder = "Port"
+            title = String(localized: "Port")
+            message = String(localized: "Enter a port from 1024 to 65535.")
+            placeholder = String(localized: "Port")
             value = String(AppPreferences.shared.serverPort)
         default: return
         }
-        let alert = AlertInputViewController(
+        let alert = UIAlertController.input(
             title: title,
             message: message,
             placeholder: placeholder,
             text: value,
-            doneButtonText: String.LocalizationValue("Save"),
+            confirmTitle: String(localized: "Save"),
         ) { [weak self] text in
             switch row {
             case .userName: AppPreferences.shared.serverUsername = text

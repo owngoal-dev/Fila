@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendKit
 import FilaBackendUI
 import FilaProtocol
@@ -73,16 +72,14 @@ enum FileDrop {
 
     private static func askCopyOrMove(into folder: FileReference, from presenter: UIViewController) async -> TransferMode? {
         await CardQuestion.ask(whenGone: nil, from: presenter) { reply in
-            let alert = AlertViewController(
-                title: .init(folder.name),
-                message: String.LocalizationValue("Copy keeps the originals. Move takes them out of their current folder."),
-            ) { context in
-                context.allowSimpleDispose()
-                context.addAction(title: String.LocalizationValue("Move Here"), attribute: .accent) { reply(context, TransferMode.move) }
-                context.addAction(title: String.LocalizationValue("Copy Here"), attribute: .accent) { reply(context, TransferMode.copy) }
-                context.addAction(title: String.LocalizationValue("Cancel")) { reply(context, nil) }
-            }
-            alert.shouldDismissWhenTappedAround = true
+            let alert = UIAlertController(
+                title: folder.name,
+                message: String(localized: "Copy keeps the originals. Move takes them out of their current folder."),
+                preferredStyle: .alert,
+            )
+            alert.addAction(UIAlertAction(title: String(localized: "Move Here"), style: .default) { _ in reply(.move) })
+            alert.addAction(UIAlertAction(title: String(localized: "Copy Here"), style: .default) { _ in reply(.copy) })
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in reply(nil) })
             return alert
         }
     }

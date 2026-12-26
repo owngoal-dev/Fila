@@ -1,4 +1,3 @@
-import AlertController
 import FilaCore
 import UIKit
 
@@ -203,15 +202,17 @@ final class WebDAVConnectionViewController: UITableViewController {
     private func offerSavingUnreached(_ saving: WebDAVProfile, error: Error) {
         let reason = BackendScreens.shell?.failureText(for: error) ?? error.localizedDescription
         let bundle = bundle
-        let alert = AlertViewController(
-            title: .init(String(localized: "Unable to Connect", bundle: bundle)),
-            message: .init(String(localized: "\(reason)\n\nSave the server anyway? It can be opened later when it is reachable.", bundle: bundle)),
-        ) { [weak self] context in
-            context.addAction(title: .init(String(localized: "Cancel", bundle: bundle))) { context.dispose() }
-            context.addAction(title: .init(String(localized: "Save Anyway", bundle: bundle)), attribute: .accent) {
-                context.dispose { Task { @MainActor in await self?.commit(saving) } }
-            }
+        let alert = UIAlertController(
+            title: String(localized: "Unable to Connect", bundle: bundle),
+            message: String(localized: "\(reason)\n\nSave the server anyway? It can be opened later when it is reachable.", bundle: bundle),
+            preferredStyle: .alert,
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel", bundle: bundle), style: .cancel))
+        let save = UIAlertAction(title: String(localized: "Save Anyway", bundle: bundle), style: .default) { [weak self] _ in
+            Task { @MainActor in await self?.commit(saving) }
         }
+        alert.addAction(save)
+        alert.preferredAction = save
         present(alert, animated: true)
     }
 

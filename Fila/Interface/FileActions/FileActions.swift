@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendUI
 import FilaClient
 import FilaFormats
@@ -403,18 +402,19 @@ final class FileActions {
         guard let presenter = activePresenter else { return }
         // NSString avoids URL NFD decomposition; compare by Unicode scalars so normalization renames run.
         let current = (path as NSString).lastPathComponent
-        let alert = AlertInputViewController(
-            title: String.LocalizationValue("Rename"),
-            message: String.LocalizationValue("Enter a new name. The item stays in the same folder."),
-            placeholder: String.LocalizationValue("New name"),
+        let alert = UIAlertController.input(
+            title: String(localized: "Rename"),
+            message: String(localized: "Enter a new name. The item stays in the same folder."),
+            placeholder: String(localized: "New name"),
             text: current,
-            doneButtonText: String.LocalizationValue("Rename"),
+            confirmTitle: String(localized: "Rename"),
+            literal: true,
         ) { name in
             guard !name.unicodeScalars.elementsEqual(current.unicodeScalars) else { return }
             guard Self.isItemName(name) else { return Self.refuseName(name) }
             let dest = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent(name)
             self.rename(path, to: dest, replacingExisting: false)
-        }.typingLiterally()
+        }
         presenter.present(alert, animated: true)
     }
 
@@ -534,12 +534,19 @@ final class FileActions {
         return front
     }
 
-    func confirmDestruction(title: String, message: String, confirm: String, handler: @escaping () -> Void) {
+    func confirmDestruction(
+        title: String,
+        message: String,
+        confirm: String,
+        isDestructive: Bool = true,
+        handler: @escaping () -> Void,
+    ) {
         guard let presenter = activePresenter else { return }
-        let alert = AlertViewController(title: .init(title), message: .init(message)) { context in
-            context.addAction(title: String.LocalizationValue("Cancel")) { context.dispose() }
-            context.addAction(title: .init(confirm), attribute: .accent) { context.dispose { handler() } }
-        }
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let action = UIAlertAction(title: confirm, style: isDestructive ? .destructive : .default) { _ in handler() }
+        alert.addAction(action)
+        if !isDestructive { alert.preferredAction = action }
         presenter.present(alert, animated: true)
     }
 

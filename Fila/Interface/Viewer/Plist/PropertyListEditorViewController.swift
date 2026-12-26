@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendUI
 import FilaClient
 import FilaFormats
@@ -258,12 +257,12 @@ final class PropertyListEditorViewController: TabContentViewController {
 
     private func edit(_ row: Row) {
         guard document.isEditing, !document.isSaving, let initial = row.value.editableText else { return }
-        let alert = AlertInputViewController(
-            title: .init(row.label),
-            message: .init(row.value.typeName),
-            placeholder: String.LocalizationValue("Value"),
+        let alert = UIAlertController.input(
+            title: row.label,
+            message: row.value.typeName,
+            placeholder: String(localized: "Value"),
             text: initial,
-            doneButtonText: String.LocalizationValue("Done"),
+            confirmTitle: String(localized: "Done"),
         ) { [weak self] text in
             guard let self else { return }
             guard let value = Self.reinterpret(text, like: row.value) else {
@@ -286,12 +285,12 @@ final class PropertyListEditorViewController: TabContentViewController {
 
     private func rename(_ row: Row) {
         guard case .key = row.path.last else { return }
-        let alert = AlertInputViewController(
-            title: String.LocalizationValue("Rename Key"),
-            message: String.LocalizationValue("Keys in the same dictionary must be unique."),
-            placeholder: String.LocalizationValue("Key"),
+        let alert = UIAlertController.input(
+            title: String(localized: "Rename Key"),
+            message: String(localized: "Keys in the same dictionary must be unique."),
+            placeholder: String(localized: "Key"),
             text: row.label,
-            doneButtonText: String.LocalizationValue("Done"),
+            confirmTitle: String(localized: "Done"),
         ) { [weak self] name in
             guard let self, !name.isEmpty, name != row.label else { return }
             self.commitUniqueKey(name, in: Array(row.path.dropLast())) { $0.renaming(row.path, to: name) }
@@ -318,10 +317,10 @@ final class PropertyListEditorViewController: TabContentViewController {
     private func addEntry(_ value: PropertyListValue, to row: Row) {
         guard row.value.isContainer else { return }
         guard case .dictionary = row.value else { return apply { $0.inserting(value, key: "", into: row.path) } }
-        let alert = AlertInputViewController(
-            title: String.LocalizationValue("Add Entry"),
-            message: String.LocalizationValue("Keys in the same dictionary must be unique."),
-            placeholder: String.LocalizationValue("Key"),
+        let alert = UIAlertController.input(
+            title: String(localized: "Add Entry"),
+            message: String(localized: "Keys in the same dictionary must be unique."),
+            placeholder: String(localized: "Key"),
             text: "",
         ) { [weak self] key in
             guard let self, !key.isEmpty else { return }

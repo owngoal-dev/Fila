@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendKit
 import FilaBackendUI
 import FilaClient
@@ -187,18 +186,16 @@ final class ClipboardViewController: TabContentViewController {
     }
 
     private func confirmClear() {
-        let alert = AlertViewController(
-            title: String.LocalizationValue("Clear Clipboard?"),
-            message: String.LocalizationValue("Your files stay where they are. You will have nothing left to paste."),
-        ) { [weak self] context in
-            context.addAction(title: String.LocalizationValue("Cancel")) { context.dispose() }
-            context.addAction(title: String.LocalizationValue("Clear"), attribute: .accent) {
-                context.dispose {
-                    self?.clipboard.clear()
-                    self?.reload()
-                }
-            }
-        }
+        let alert = UIAlertController(
+            title: String(localized: "Clear Clipboard?"),
+            message: String(localized: "Your files stay where they are. You will have nothing left to paste."),
+            preferredStyle: .alert,
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Clear"), style: .destructive) { [weak self] _ in
+            self?.clipboard.clear()
+            self?.reload()
+        })
         present(alert, animated: true)
     }
 

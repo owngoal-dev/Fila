@@ -11,6 +11,7 @@ enum TopPresenter {
         else { return retry() }
         while let presented = top.presentedViewController { top = presented }
         guard top.transitionCoordinator == nil,
+              !(top is OperationCoverViewController),
               !top.children.contains(where: { $0 is OperationCoverViewController }) else { return retry() }
         present(top)
     }

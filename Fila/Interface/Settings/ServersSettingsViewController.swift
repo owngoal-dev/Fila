@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendKit
 import FilaBackendUI
 import Then
@@ -95,18 +94,16 @@ final class ServersSettingsViewController: UITableViewController {
 
     private func confirmRemoval(of id: BackendID, through setup: BackendConnectionSetup) {
         guard let name = BackendComposition.registry.backend(id)?.root.displayName else { return }
-        let alert = AlertViewController(
-            title: String.LocalizationValue("Remove “\(name)”?"),
-            message: String.LocalizationValue("Its saved password and favorites are forgotten. Nothing on the server is changed."),
-        ) { context in
-            context.addAction(title: String.LocalizationValue("Cancel")) { context.dispose() }
-            context.addAction(title: String.LocalizationValue("Remove"), attribute: .accent) {
-                context.dispose {
-                    do { try setup.remove(id) }
-                    catch { FeedbackAlert.show(String(localized: "Unable to Remove Server"), message: FailureMessage.text(for: error)) }
-                }
-            }
-        }
+        let alert = UIAlertController(
+            title: String(localized: "Remove “\(name)”?"),
+            message: String(localized: "Its saved password and favorites are forgotten. Nothing on the server is changed."),
+            preferredStyle: .alert,
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localized: "Remove"), style: .destructive) { _ in
+            do { try setup.remove(id) }
+            catch { FeedbackAlert.show(String(localized: "Unable to Remove Server"), message: FailureMessage.text(for: error)) }
+        })
         present(alert, animated: true)
     }
 }

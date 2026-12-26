@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendUI
 import FilaClient
 import FilaProtocol
@@ -319,12 +318,13 @@ final class SaveDestinationViewController: UIViewController {
     }
 
     private func promptNewFolder() {
-        present(AlertInputViewController(
-            title: String.LocalizationValue("New Folder"),
-            message: String.LocalizationValue("The folder is created in the current location."),
-            placeholder: String.LocalizationValue("Folder name"),
+        present(UIAlertController.input(
+            title: String(localized: "New Folder"),
+            message: String(localized: "The folder is created in the current location."),
+            placeholder: String(localized: "Folder name"),
             text: "",
-            doneButtonText: String.LocalizationValue("Create"),
+            confirmTitle: String(localized: "Create"),
+            literal: true,
         ) { [weak self] name in
             guard let self else { return }
             guard FilaGuard.isComponent(name) else {
@@ -335,20 +335,21 @@ final class SaveDestinationViewController: UIViewController {
                 return
             }
             createFolder(named: name)
-        }.typingLiterally(), animated: true)
+        }, animated: true)
     }
 
     private func promptGoToPath() {
-        present(AlertInputViewController(
-            title: String.LocalizationValue("Go to Path"),
-            message: String.LocalizationValue("Enter an absolute path, starting with a slash."),
-            placeholder: String.LocalizationValue("Absolute path"),
+        present(UIAlertController.input(
+            title: String(localized: "Go to Path"),
+            message: String(localized: "Enter an absolute path, starting with a slash."),
+            placeholder: String(localized: "Absolute path"),
             text: directory.path,
-            doneButtonText: String.LocalizationValue("Go"),
+            confirmTitle: String(localized: "Go"),
+            literal: true,
         ) { [weak self] path in
             guard let self, path.hasPrefix("/") else { return }
             showAncestor(URL(fileURLWithPath: path, isDirectory: true))
-        }.typingLiterally(), animated: true)
+        }, animated: true)
     }
 
     private func createFolder(named name: String) {

@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendKit
 import FilaProtocol
 import FilaTerminal
@@ -22,6 +21,7 @@ extension FileActions {
                     title: String(localized: "Open in TrollStore?"),
                     message: String(localized: "Choose TrollStore to install “\(name)” without the system installer."),
                     confirm: String(localized: "Open"),
+                    isDestructive: false,
                 ) { self.share([path]) }
             }
         case "ipa":
@@ -50,19 +50,17 @@ extension FileActions {
                     throw ViewerFailure.unsupportedContent(String(localized: "“\(name)” is Fila itself and cannot be installed from here. Install it with your package manager."))
                 }
                 guard let presenter = activePresenter else { cleanup(); return }
-                let alert = AlertViewController(
-                    title: String.LocalizationValue("Install Package?"),
-                    message: String.LocalizationValue("Installs “\(name)” as root with dpkg. A faulty package can damage the system environment or leave the device unable to start. This cannot be undone."),
-                ) { context in
-                    context.addAction(title: String.LocalizationValue("Cancel")) { context.dispose { cleanup() } }
-                    context.addAction(title: String.LocalizationValue("Install"), attribute: .accent) {
-                        context.dispose {
-                            if !self.openTerminal(.installPackage(path: staged.path), user: .root, onProcessExit: cleanup) {
-                                cleanup()
-                            }
-                        }
+                let alert = UIAlertController(
+                    title: String(localized: "Install Package?"),
+                    message: String(localized: "Installs “\(name)” as root with dpkg. A faulty package can damage the system environment or leave the device unable to start. This cannot be undone."),
+                    preferredStyle: .alert,
+                )
+                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in cleanup() })
+                alert.addAction(UIAlertAction(title: String(localized: "Install"), style: .destructive) { _ in
+                    if !self.openTerminal(.installPackage(path: staged.path), user: .root, onProcessExit: cleanup) {
+                        cleanup()
                     }
-                }
+                })
                 presenter.present(alert, animated: true)
             } catch { cleanup(); report(error) }
         }
@@ -101,22 +99,20 @@ extension FileActions {
                 Self.appInstallInFlight = false
                 return
             }
-            let alert = AlertViewController(
-                title: String.LocalizationValue("Install App?"),
-                message: String.LocalizationValue("The system installer will install “\(manifest.displayName)” (\(manifest.bundleIdentifier)), replacing any app with the same identifier. Apps not signed for this device require AppSync Unified."),
-            ) { context in
-                context.addAction(title: String.LocalizationValue("Cancel")) {
-                    context.dispose {
-                        try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
-                        Self.appInstallInFlight = false
-                    }
-                }
-                context.addAction(title: String.LocalizationValue("Install"), attribute: .accent) {
-                    context.dispose {
-                        Task { await self.installApp(path, staged: staged, manifest: manifest, applications: applications) }
-                    }
-                }
+            let alert = UIAlertController(
+                title: String(localized: "Install App?"),
+                message: String(localized: "The system installer will install “\(manifest.displayName)” (\(manifest.bundleIdentifier)), replacing any app with the same identifier. Apps not signed for this device require AppSync Unified."),
+                preferredStyle: .alert,
+            )
+            alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in
+                try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
+                Self.appInstallInFlight = false
+            })
+            let install = UIAlertAction(title: String(localized: "Install"), style: .default) { _ in
+                Task { await self.installApp(path, staged: staged, manifest: manifest, applications: applications) }
             }
+            alert.addAction(install)
+            alert.preferredAction = install
             presenter.present(alert, animated: true)
         }
     }
@@ -171,12 +167,17 @@ extension FileActions {
             FeedbackAlert.show(String(localized: "Cannot Install"), message: message)
             return
         }
-        let alert = AlertViewController(title: String.LocalizationValue("Cannot Install"), message: .init(message)) { context in
-            context.addAction(title: String.LocalizationValue("Cancel")) { context.dispose() }
-            context.addAction(title: String.LocalizationValue("Open With…"), attribute: .accent) {
-                context.dispose { self.share([path]) }
-            }
+        let alert = UIAlertController(
+            title: String(localized: "Cannot Install"),
+            message: message,
+            preferredStyle: .alert,
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
+        let openWith = UIAlertAction(title: String(localized: "Open With…"), style: .default) { _ in
+            self.share([path])
         }
+        alert.addAction(openWith)
+        alert.preferredAction = openWith
         presenter.present(alert, animated: true)
     }
 }

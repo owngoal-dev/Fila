@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendKit
 import FilaBackendUI
 import FilaProtocol
@@ -429,12 +428,12 @@ final class SidebarViewController: UIViewController {
     private func promptRenameFavorite(_ path: String) {
         let fallback = recentItems[path]?.name ?? (path == "/" ? "/" : URL(fileURLWithPath: path).lastPathComponent)
         let current = session.favoriteName(for: path) ?? fallback
-        let alert = AlertInputViewController(
-            title: String.LocalizationValue("Rename Favorite"),
-            message: String.LocalizationValue("Enter a custom display name for this favorite. This does not rename the folder on disk."),
-            placeholder: String.LocalizationValue("Display name"),
+        let alert = UIAlertController.input(
+            title: String(localized: "Rename Favorite"),
+            message: String(localized: "Enter a custom display name for this favorite. This does not rename the folder on disk."),
+            placeholder: String(localized: "Display name"),
             text: current,
-            doneButtonText: String.LocalizationValue("Save"),
+            confirmTitle: String(localized: "Save"),
         ) { [session] text in
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             session.setFavoriteName(trimmed.isEmpty ? nil : trimmed, for: path)

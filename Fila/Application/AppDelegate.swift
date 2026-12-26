@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendKit
 import FilaBackendUI
 import FilaLog
@@ -15,8 +14,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         BrowserTabStore.launchedAt = Date()
         DeviceIcons.prewarm()
         Self.watchExecutable { [weak self] in self?.offerRelaunch() }
-        AlertControllerConfiguration.accentColor = UIColor(named: "AccentColor") ?? .systemBlue
-        AlertControllerConfiguration.alertImage = UIImage(named: "AppIconMark")
         BackendScreens.shell = AppBackendShell()
         TaskNotifications.shared.configure()
         let info = Bundle.main.infoDictionary
@@ -105,15 +102,17 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     private func offerRelaunch() {
         FilaLog.info("executable replaced by an update")
         TopPresenter.whenReady { top in
-            let alert = AlertViewController(
-                title: String.LocalizationValue("Fila Was Updated"),
-                message: String.LocalizationValue("This is still the old version. Quit Fila and open it again to use the new one."),
-            ) { context in
-                context.addAction(title: String.LocalizationValue("Later")) { context.dispose() }
-                context.addAction(title: String.LocalizationValue("Quit Fila"), attribute: .accent) {
-                    context.dispose { Self.quietExit { self.applicationWillTerminate(.shared) } }
-                }
+            let alert = UIAlertController(
+                title: String(localized: "Fila Was Updated"),
+                message: String(localized: "This is still the old version. Quit Fila and open it again to use the new one."),
+                preferredStyle: .alert,
+            )
+            alert.addAction(UIAlertAction(title: String(localized: "Later"), style: .cancel))
+            let quit = UIAlertAction(title: String(localized: "Quit Fila"), style: .default) { _ in
+                Self.quietExit { self.applicationWillTerminate(.shared) }
             }
+            alert.addAction(quit)
+            alert.preferredAction = quit
             top.present(alert, animated: true)
         }
     }

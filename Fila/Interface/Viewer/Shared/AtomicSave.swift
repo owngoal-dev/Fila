@@ -1,4 +1,3 @@
-import AlertController
 import FilaClient
 import FilaLog
 import FilaProtocol
@@ -53,13 +52,14 @@ enum AtomicSave {
         let target = try await Self.target(of: path, link: link)
         if let loaded, FileIdentity(target.node) != loaded {
             let replace = await CardQuestion.ask(whenGone: false, from: presenter) { reply in
-                AlertViewController(
-                    title: String.LocalizationValue("File Changed on Disk"),
-                    message: String.LocalizationValue("This file was changed after you opened it. Saving replaces those changes with yours."),
-                ) { context in
-                    context.addAction(title: String.LocalizationValue("Cancel")) { reply(context, false) }
-                    context.addAction(title: String.LocalizationValue("Replace"), attribute: .accent) { reply(context, true) }
-                }
+                let alert = UIAlertController(
+                    title: String(localized: "File Changed on Disk"),
+                    message: String(localized: "This file was changed after you opened it. Saving replaces those changes with yours."),
+                    preferredStyle: .alert,
+                )
+                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel) { _ in reply(false) })
+                alert.addAction(UIAlertAction(title: String(localized: "Replace"), style: .destructive) { _ in reply(true) })
+                return alert
             }
             guard replace else { return .kept }
         }

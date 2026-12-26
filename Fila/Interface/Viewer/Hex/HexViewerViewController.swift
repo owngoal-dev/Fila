@@ -1,4 +1,3 @@
-import AlertController
 import FilaBackendUI
 import FilaFormats
 import FilaProtocol
@@ -109,12 +108,12 @@ final class HexViewerViewController: TabContentViewController {
     }
 
     private func goToOffset() {
-        let alert = AlertInputViewController(
-            title: String.LocalizationValue("Go to Offset"),
-            message: String.LocalizationValue("Enter a decimal offset, or a hexadecimal offset with a 0x prefix."),
-            placeholder: String.LocalizationValue("Offset"),
+        let alert = UIAlertController.input(
+            title: String(localized: "Go to Offset"),
+            message: String(localized: "Enter a decimal offset, or a hexadecimal offset with a 0x prefix."),
+            placeholder: String(localized: "Offset"),
             text: "",
-            doneButtonText: String.LocalizationValue("Go"),
+            confirmTitle: String(localized: "Go"),
         ) { [weak self] text in
             guard let self else { return }
             guard let offset = HexWindow.parseOffset(text) else {
@@ -132,13 +131,17 @@ final class HexViewerViewController: TabContentViewController {
     }
 
     private func explain(_ message: String) {
-        let alert = AlertViewController(title: String.LocalizationValue("Invalid Offset"), message: .init(message)) { [weak self] context in
-            context.allowSimpleDispose()
-            context.addAction(title: String.LocalizationValue("Close")) { context.dispose() }
-            context.addAction(title: String.LocalizationValue("Go to Offset"), attribute: .accent) {
-                context.dispose { self?.goToOffset() }
-            }
+        let alert = UIAlertController(
+            title: String(localized: "Invalid Offset"),
+            message: message,
+            preferredStyle: .alert,
+        )
+        alert.addAction(UIAlertAction(title: String(localized: "Close"), style: .cancel))
+        let retry = UIAlertAction(title: String(localized: "Go to Offset"), style: .default) { [weak self] _ in
+            self?.goToOffset()
         }
+        alert.addAction(retry)
+        alert.preferredAction = retry
         present(alert, animated: true)
     }
 }
