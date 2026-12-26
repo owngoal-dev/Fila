@@ -72,9 +72,8 @@ final class TaskNotifications: NSObject {
                 content.title = operation.kind.completionTitle
                 content.body = subject
             }
-        } else if let failure = operation.failure {
+        } else if let failure = operation.failure, let summary = operation.failureSummary {
             content.title = FailureText.title(for: failure)
-            let summary = FailureText.summary(for: failure)
             content.body = subject.isEmpty ? summary : "\(subject) — \(summary)"
         }
         content.sound = .default

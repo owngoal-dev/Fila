@@ -5,16 +5,19 @@ import Foundation
 public struct FileOperations: Sendable {
     public let bootstrapRoot: String
     let writableRoot: String?
+    /// Holds the trash of every volume when set, for a process that cannot write to a volume's mount point.
+    let trashBase: String?
     public let archiveHelper: String?
 
-    public init(bootstrapRoot: String, writableRoot: String? = nil, archiveHelper: String? = nil) {
+    public init(bootstrapRoot: String, writableRoot: String? = nil, trashBase: String? = nil, archiveHelper: String? = nil) {
         self.bootstrapRoot = bootstrapRoot
         self.writableRoot = writableRoot
+        self.trashBase = trashBase
         self.archiveHelper = archiveHelper
     }
 
     func trashBase(volumeMountPoint: String) throws -> String {
-        if let writableRoot { return try FilaPath.resolve(writableRoot) }
+        if let base = trashBase ?? writableRoot { return try FilaPath.resolve(base) }
         return bootstrapRoot.isEmpty ? volumeMountPoint : try FilaPath.resolve(bootstrapRoot)
     }
 

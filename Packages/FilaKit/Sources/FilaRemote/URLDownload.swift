@@ -13,6 +13,21 @@ public enum URLDownload {
         case unsupportedScheme
         case httpStatus(Int)
         case noBody
+        case networkDenied
+    }
+
+    /// The one web address `text` holds, or nil when there is none or more than one.
+    public static func link(in text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.contains(where: \.isWhitespace), let whole = URL(string: trimmed), isWebAddress(whole) { return whole }
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        let found = detector.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)).compactMap(\.url).filter(isWebAddress)
+        return found.count == 1 ? found[0] : nil
+    }
+
+    private static func isWebAddress(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+        return url.host?.isEmpty == false
     }
 
     public static func fetch(
@@ -27,8 +42,11 @@ public enum URLDownload {
         try StorageSpace.requireAvailable(at: FileManager.default.temporaryDirectory.path)
         try StorageSpace.requireAvailable(at: directory.path)
 
+        _ = NetworkReachability.shared
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.waitsForConnectivity = true
         let observer = DownloadObserver(directory: directory, fallbackName: suggestedName(for: url), report: progress)
-        let session = URLSession(configuration: .ephemeral, delegate: observer, delegateQueue: nil)
+        let session = URLSession(configuration: configuration, delegate: observer, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         let task = session.downloadTask(with: url)
@@ -56,6 +74,9 @@ public enum URLDownload {
 
 private final class DownloadObserver: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private static let reportInterval: Int64 = 256 * 1024
+    /// Long enough to answer the system's network permission prompt, which the first request brings up.
+    private static let connectivityGrace: UInt64 = 20
+    private static let responseGrace: UInt64 = 60
 
     private let directory: URL
     private let fallbackName: String
@@ -93,6 +114,27 @@ private final class DownloadObserver: NSObject, URLSessionDownloadDelegate, @unc
         if waiting == nil { outcome = result }
         lock.unlock()
         waiting?.resume(with: result)
+    }
+
+    func urlSession(_: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) {
+        Task { [self] in
+            guard let failure = await connectivityFailure(of: task) else { return }
+            settle(.failure(failure))
+            task.cancel()
+        }
+    }
+
+    private func connectivityFailure(of task: URLSessionTask) async -> Error? {
+        let reachability = NetworkReachability.shared
+        guard reachability.isOffline else { return URLError(.cannotConnectToHost) }
+        for _ in 0 ..< Self.connectivityGrace where reachability.isOffline && task.state == .running {
+            try? await Task.sleep(nanoseconds: NSEC_PER_SEC)
+        }
+        if reachability.isOffline {
+            return reachability.isDenied ? URLDownload.Failure.networkDenied : URLError(.notConnectedToInternet)
+        }
+        try? await Task.sleep(nanoseconds: Self.responseGrace * NSEC_PER_SEC)
+        return task.state == .running && task.response == nil ? URLError(.timedOut) : nil
     }
 
     func urlSession(

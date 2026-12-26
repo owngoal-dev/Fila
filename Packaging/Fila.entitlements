@@ -132,6 +132,23 @@
 	<true/>
 	<key>platform-application</key>
 	<true/>
+	<!--
+		A China-region device keeps a package-installed app off Wi-Fi and
+		cellular data without ever asking. These let Fila allow itself; see
+		`NetworkAccess` in FilaPrivileged.
+	-->
+	<key>com.apple.CommCenter.fine-grained</key>
+	<array>
+		<string>spi</string>
+		<string>data-allowed-write</string>
+	</array>
+	<!--
+		The browser's paste button downloads the copied link on one tap;
+		without this iOS 16+ asks before every read. Fila reads the pasteboard
+		only from that button.
+	-->
+	<key>com.apple.Pasteboard.paste-unchecked</key>
+	<true/>
 	<key>wiki.qaq.fila.client</key>
 	<true/>
 	<!--

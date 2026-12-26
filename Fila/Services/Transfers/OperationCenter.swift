@@ -1,6 +1,7 @@
 import FilaClient
 import FilaLog
 import FilaProtocol
+import FilaRemote
 import Foundation
 import UIKit
 
@@ -489,7 +490,8 @@ final class OperationCenter: ObservableObject {
             } catch is CancellationError {
                 self?.finish(identity, FilaFailure(code: .cancelled))
             } catch {
-                self?.finish(identity, FilaFailure(code: .operationFailed))
+                FilaLog.error("\(kind.rawValue) failed: \((error as NSError).domain) \((error as NSError).code)")
+                self?.finish(identity, FilaFailure(code: .operationFailed, path: Self.failedPath(error)), message: FailureMessage.text(for: error))
             }
         }
         if let index = operations.firstIndex(where: { $0.id == identity }) {
@@ -563,12 +565,13 @@ final class OperationCenter: ObservableObject {
         operations[index].state = .running(progress)
     }
 
-    private func finish(_ identity: UUID, _ failure: FilaFailure, skipped: Int64 = 0) {
+    private func finish(_ identity: UUID, _ failure: FilaFailure, skipped: Int64 = 0, message: String? = nil) {
         guard let index = operations.firstIndex(where: { $0.id == identity }),
               operations[index].isRunning else { return }
         let wasPersistentDaemonJob = operations[index].isDaemonJob && operations[index].persistsInDaemon
         operations[index].state = .finished(failure)
         operations[index].skippedItems = skipped
+        operations[index].failureMessage = message
         operations[index].control = nil
         if failure.code != .success { operations[index].undo = nil }
         FilaLog.log(
@@ -648,9 +651,13 @@ final class OperationCenter: ObservableObject {
 
     private func announce(_ operation: Operation) {
         guard operation.feedback != .silent else { return }
-        if let failure = operation.failure {
+        if let failure = operation.failure, let summary = operation.failureSummary {
             guard operation.feedback == .automatic else { return }
-            FeedbackAlert.show(FailureText.title(for: failure), message: FailureText.summary(for: failure))
+            FeedbackAlert.show(
+                FailureText.title(for: failure),
+                message: summary,
+                offersSettings: operation.kind == .download && NetworkReachability.shared.isDenied,
+            )
             return
         }
         guard operation.succeeded else { return }
@@ -666,6 +673,7 @@ final class OperationCenter: ObservableObject {
             || operation.kind.isInstant
             || operation.kind == .compress
             || operation.kind == .extract
+            || operation.kind == .download
         else { return }
         Toast.show(operation.kind.completionTitle)
     }

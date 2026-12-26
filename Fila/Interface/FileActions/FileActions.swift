@@ -36,12 +36,7 @@ final class FileActions {
         movesToTrash ? String(localized: "Move to Trash") : String(localized: "Delete Permanently")
     }
 
-    static var movesToTrash: Bool { AppPreferences.shared.usesTrash && backendHasTrash }
-
-    static var backendHasTrash: Bool {
-        if case .local(reach: .container) = FileSession.shared.hello?.backend { return false }
-        return true
-    }
+    static var movesToTrash: Bool { AppPreferences.shared.usesTrash }
 
     static func isTrash(_ directory: String) -> Bool {
         normalizedTrash().map { normalized(directory) == $0 } ?? false
@@ -210,7 +205,7 @@ final class FileActions {
     // MARK: - Delete
 
     func emptyTrash() {
-        guard Self.backendHasTrash, let trashPath = session.trashDirectory else { return }
+        guard let trashPath = session.trashDirectory else { return }
         Task {
             var paths: [String] = []
             do {

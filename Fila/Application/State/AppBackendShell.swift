@@ -29,7 +29,17 @@ final class AppBackendShell: BackendShell {
     func alert(title: String, message: String) { FeedbackAlert.show(title, message: message) }
     func failureText(for error: Error) -> String { FailureMessage.text(for: error) }
     func makeWorkspace() async throws -> URL { try await session.makeTemporaryDirectory() }
-    func fileIcon(named name: String, isDirectory: Bool) -> UIImage? { FilePresentation.image(kind: isDirectory ? .directory : .regular, name: name) }
+    func fetch(_ item: FileLocation, into workspace: URL, named name: String) async throws {
+        try await session.operations.fetch([item], into: workspace, fileName: name)
+    }
+
+    func save(_ item: FileLocation, as name: String, into directory: String, from presenter: UIViewController) {
+        Task { await FileDelivery.save(item, as: name, into: directory, from: presenter) }
+    }
+
+    func fileIcon(named name: String, isDirectory: Bool) -> UIImage? {
+        FilePresentation.image(for: .artwork(FilePresentation.artworkName(kind: isDirectory ? .directory : .regular, name: name)))
+    }
     func rootArtwork(for root: BackendRoot) -> UIImage? { SidebarLocation.image(for: root) }
 
     func copy(_ source: URL, into directory: String, subtitle: String) async throws {

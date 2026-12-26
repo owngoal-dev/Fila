@@ -57,6 +57,8 @@ extension OperationCenter {
         var undo: Undo?
         var feedback: Feedback = .automatic
         var skippedItems: Int64 = 0
+        /// Explains a failure that has no `FilaFailure` code of its own.
+        var failureMessage: String?
         var whenFinished: ((FilaFailure) -> Void)?
 
         var logged: String { logSubject ?? subtitle }
@@ -81,6 +83,8 @@ extension OperationCenter {
                   failure.code != .success, failure.code != .cancelled else { return nil }
             return failure
         }
+
+        var failureSummary: String? { failure.map { failureMessage ?? FailureText.summary(for: $0) } }
 
         var isCancellable: Bool { isRunning && control != nil && !kind.isInstant }
 

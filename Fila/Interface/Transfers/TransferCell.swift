@@ -153,8 +153,8 @@ final class TransferCell: UICollectionViewListCell {
             if fraction == nil { spinner.startAnimating() }
             amountLabel.text = Self.workingAmount(progress)
         case let .finished(failure):
-            if let real = operation.failure {
-                setDetail(FailureText.summary(for: real), color: .systemRed)
+            if let summary = operation.failureSummary {
+                setDetail(summary, color: .systemRed)
             } else if failure.code == .cancelled {
                 titleLabel.text = String(localized: "Cancelled")
             }

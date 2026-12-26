@@ -56,6 +56,18 @@ enum FileDelivery {
         return await transfer(mode: mode, from: presenter) { await $0.transfer(sources, into: destination, mode: mode, policy: $1) }
     }
 
+    static func save(_ item: FileLocation, as name: String, into directory: String, from presenter: UIViewController) async {
+        let local = FileSession.shared.local
+        guard let path = local.servicePath(forAbsolute: directory) else {
+            return report(FilaFailure(code: .invalidRequest, path: directory), mode: .copy, batch: false)
+        }
+        let folder = FileLocation(backend: local.id, path: path)
+        guard await transfer(mode: .copy, from: presenter, {
+            await $0.transfer([item], into: folder, mode: .copy, policy: $1, fileName: name)
+        }) else { return }
+        Toast.show(String(localized: "Saved “\(name)”"))
+    }
+
     static func importFiles(
         count: Int,
         into target: FileReference,

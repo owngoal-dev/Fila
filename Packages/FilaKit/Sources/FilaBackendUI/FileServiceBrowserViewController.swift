@@ -1,5 +1,4 @@
 #if canImport(UIKit)
-    import Darwin
     import FilaBackendKit
     import Then
     import UIKit
@@ -11,7 +10,8 @@
         public let path: ServicePath
         private var visitRecorded = false
         private var truncationReported = false
-        private var snapshotTask: Task<Void, Never>?
+        private var previewTask: Task<Void, Never>?
+        private var pendingPreview: PreviewDownload?
         private var favoritesSnapshot: Set<ServicePath> = []
         private var sidebarTask: Task<Void, Never>?
 
@@ -51,7 +51,10 @@
             NotificationCenter.default.addObserver(self, selector: #selector(clipboardChanged), name: .filaClipboardChanged, object: nil)
         }
 
-        deinit { snapshotTask?.cancel() }
+        deinit {
+            previewTask?.cancel()
+            sidebarTask?.cancel()
+        }
 
         @objc private func clipboardChanged() { trailingNavigationItems = barItems }
 
@@ -110,10 +113,9 @@
             collectionView.dragDelegate = self
             collectionView.dropDelegate = self
             collectionView.dragInteractionEnabled = true
-            sidebarTask = Task { [weak self] in
-                guard let self else { return }
+            sidebarTask = Task { [weak self, backend] in
                 for await snapshot in backend.sidebarUpdates() {
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, let self else { return }
                     favoritesSnapshot = Set(snapshot.favorites.compactMap(\.path))
                 }
             }
@@ -204,22 +206,13 @@
             if entry.entersDirectory {
                 navigationController?.pushViewController(FileServiceBrowserViewController(backend: backend, path: child), animated: true)
             } else {
-                snapshot(entry, at: child, forPreview: true) { [weak self] file, release in
-                    guard let self else { release(); return }
-                    BackendScreens.shell?.preview(file, title: entry.name, from: self, released: release)
-                }
+                preview(entry, at: child)
             }
         }
 
-        private func snapshot(
-            _ entry: FileEntry,
-            at child: ServicePath,
-            named name: String? = nil,
-            forPreview: Bool,
-            then use: @escaping @MainActor (URL, @escaping () -> Void) -> Void,
-        ) {
+        private func preview(_ entry: FileEntry, at child: ServicePath) {
             guard let shell = BackendScreens.shell else { return }
-            if forPreview, let size = entry.size, size > Self.previewSizeLimit {
+            if let size = entry.size, size > Self.previewSizeLimit {
                 shell.alert(
                     title: String(localized: "File Too Large to Preview", bundle: bundle),
                     message: String(
@@ -229,74 +222,59 @@
                 )
                 return
             }
-            snapshotTask?.cancel()
-            let backend = backend
-            snapshotTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                var workspace: URL?
+            let item = FileLocation(backend: backend.id, path: child)
+            previewTask?.cancel()
+            pendingPreview = nil
+            previewTask = Task { [weak self] in
                 do {
-                    let directory = try await shell.makeWorkspace()
-                    workspace = directory
-                    let target = directory.appendingPathComponent(name ?? entry.name)
-                    try await shell.withProgress(
-                        title: String(localized: "Downloading…", bundle: bundle),
-                        message: String(localized: "Downloading “\(entry.name)” from the server.", bundle: bundle),
-                        cancellable: true,
-                        from: self,
-                    ) { update in
-                        let service = try await backend.fileService()
-                        let descriptor = try Self.openStaging(target)
-                        defer { close(descriptor) }
-                        try await service.copyContents(of: child, to: descriptor) { progress in
-                            Task { @MainActor in
-                                guard let expected = progress.expected, expected > 0 else { return }
-                                update(String(localized: "\(Self.format(progress.completed)) of \(Self.format(expected))", bundle: self.bundle))
-                            }
-                        }
-                    }
+                    let download = try await PreviewDownload(folder: shell.makeWorkspace(), name: entry.name)
+                    try await shell.fetch(item, into: download.folder, named: entry.name)
                     try Task.checkCancellation()
-                    use(target) { try? FileManager.default.removeItem(at: directory) }
+                    self?.pendingPreview = download
+                    self?.showPendingPreview()
                 } catch {
-                    if let workspace { try? FileManager.default.removeItem(at: workspace) }
-                    guard !(error is CancellationError), !Task.isCancelled else { return }
+                    guard !(error is CancellationError), !Task.isCancelled, let self else { return }
                     shell.alert(title: String(localized: "Could Not Download", bundle: bundle), message: shell.failureText(for: error))
                 }
             }
         }
 
+        /// A download that finishes while another screen is in front waits here for this one to return.
+        private func showPendingPreview() {
+            guard let download = pendingPreview, viewIfLoaded?.window != nil, navigationController?.topViewController === self else { return }
+            pendingPreview = nil
+            BackendScreens.shell?.preview(download.file, title: download.name, from: self) { _ = download }
+        }
+
+        override public func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            showPendingPreview()
+        }
+
         private func save(_ entry: FileEntry) {
             guard let child = try? path.appending(entry.name), let shell = BackendScreens.shell else { return }
+            let item = FileLocation(backend: backend.id, path: child)
             let picker = shell.saveDestinationPicker(fileName: entry.name) { [weak self] destination in
                 guard let self else { return }
                 let chosen = destination.lastPathComponent
                 let name = chosen.isEmpty || chosen == "." || chosen == ".." ? entry.name : chosen
-                snapshot(entry, at: child, named: name, forPreview: false) { file, release in
-                    Task { @MainActor in
-                        defer { release() }
-                        do {
-                            try await shell.copy(file, into: destination.deletingLastPathComponent().path, subtitle: name)
-                            shell.toast(String(localized: "Saved “\(name)”", bundle: self.bundle))
-                        } catch {
-                            shell.alert(title: String(localized: "Could Not Save", bundle: self.bundle), message: shell.failureText(for: error))
-                        }
-                    }
-                }
+                shell.save(item, as: name, into: destination.deletingLastPathComponent().path, from: self)
             }
             shell.presentSheet(picker, from: self)
         }
 
-        private static func openStaging(_ url: URL) throws -> Int32 {
-            let descriptor = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-            guard descriptor >= 0 else { throw StagingError(code: errno, path: url.path) }
-            return descriptor
-        }
+        /// Owns the workspace of a downloaded file and removes it with the last reference.
+        private final class PreviewDownload {
+            let folder: URL
+            let name: String
+            var file: URL { folder.appendingPathComponent(name) }
 
-        struct StagingError: Error, LocalizedError {
-            let code: Int32
-            let path: String
-            var errorDescription: String? {
-                String(localized: "The file could not be saved on this device. Try again.", bundle: .module)
+            init(folder: URL, name: String) {
+                self.folder = folder
+                self.name = name
             }
+
+            deinit { try? FileManager.default.removeItem(at: folder) }
         }
 
         static func detail(for entry: FileEntry) -> String? {

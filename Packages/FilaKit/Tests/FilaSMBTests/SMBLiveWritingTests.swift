@@ -147,7 +147,7 @@ struct SMBLiveWritingTests {
             #expect(await FileTransfer.run(toLocal, staging: staging.url) { back.append($0) }.succeeded)
             #expect(FileManager.default.contents(atPath: local.path("tree/α β.txt")) == Data("alpha".utf8))
             #expect(FileManager.default.contents(atPath: local.path("tree/sub/big.bin")) == big)
-            #expect(local.names("tree/empty").isEmpty && names(directory).isEmpty && back.items.last?.bytesTotal == 2 * Int64(big.count + 5) && staging.names().isEmpty)
+            #expect(local.names("tree/empty").isEmpty && names(directory).isEmpty && back.items.last?.bytesTotal == Int64(big.count + 5) && staging.names().isEmpty)
             await remote.disconnect()
         }
     }

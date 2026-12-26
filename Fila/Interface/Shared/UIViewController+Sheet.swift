@@ -74,13 +74,11 @@ extension UICollectionViewDiffableDataSource {
 extension UISwitch {
     static func filaToggle(
         isOn: Bool,
-        isEnabled: Bool = true,
         label: String?,
         onChange: @escaping @MainActor (Bool) -> Void,
     ) -> UISwitch {
         let toggle = UISwitch()
         toggle.isOn = isOn
-        toggle.isEnabled = isEnabled
         toggle.accessibilityLabel = label
         toggle.addAction(UIAction { [weak toggle] _ in
             guard let toggle else { return }

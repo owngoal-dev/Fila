@@ -1,4 +1,5 @@
 import FilaClient
+import FilaFileOps
 import FilaProtocol
 import Foundation
 
@@ -49,9 +50,10 @@ extension OperationCenter {
         for path in paths {
             do {
                 let data = try await session.perform(retryOnDisconnect: true) { try await $0.extendedAttribute(FilaTrash.originAttribute, at: path) }
-                guard let origin = String(data: data, encoding: .utf8), origin.hasPrefix("/") else {
+                guard let recorded = String(data: data, encoding: .utf8), recorded.hasPrefix("/") else {
                     throw FilaFailure(code: .operationFailed, systemError: ENOATTR, path: path)
                 }
+                let origin = try await followContainer(recorded, of: path)
                 try await restore(path, to: origin)
             } catch let failure as FilaFailure where failure.code == .cancelled {
                 throw firstFailure ?? failure
@@ -60,6 +62,16 @@ extension OperationCenter {
             }
         }
         if let firstFailure { throw firstFailure }
+    }
+
+    private func followContainer(_ recorded: String, of path: String) async throws -> String {
+        guard session.hello?.backend == .local(reach: .container) else { return recorded }
+        let origin = try FilaTrash.origin(recorded, movedInto: FilaPath.resolve(NSHomeDirectory()))
+        guard origin != recorded else { return recorded }
+        // The restore job reads its target from the item itself.
+        let change = AttributeChange(extendedAttribute: (FilaTrash.originAttribute, Data(origin.utf8)))
+        _ = try await session.perform { try await $0.setAttributes(change, at: path) }
+        return origin
     }
 
     private func restore(_ path: String, to original: String, identity: UUID? = nil) async throws {

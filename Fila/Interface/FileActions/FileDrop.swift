@@ -50,7 +50,7 @@ enum FileDrop {
                     var fetched: [String] = []
                     for locations in shares.values {
                         let folder = try arrivals.folder()
-                        try await fetch(locations, into: folder)
+                        try await FileSession.shared.operations.fetch(locations, into: folder)
                         fetched += locations.map { folder.appendingPathComponent($0.path.name ?? "").path }
                     }
                     for file in arrivals.files { try await fetched.append(file().path) }
@@ -61,13 +61,6 @@ enum FileDrop {
                 FileDelivery.reportImport(error)
             }
         }
-    }
-
-    private static func fetch(_ locations: [FileLocation], into folder: URL) async throws {
-        let outcome = await FileSession.shared.operations.transfer(
-            locations, intoLocalDirectory: folder.path, mode: .copy, policy: .failIfExists,
-        )
-        if let failure = outcome.failure { throw outcome.wasCancelled ? CancellationError() : failure }
     }
 
     private static func askCopyOrMove(into folder: FileReference, from presenter: UIViewController) async -> TransferMode? {
