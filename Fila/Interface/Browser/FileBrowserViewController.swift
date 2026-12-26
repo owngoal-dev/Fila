@@ -457,6 +457,12 @@ final class FileBrowserViewController: BackendListViewController<FileNode>, TabC
         )
     }
 
+    /// The system volume, where a package-installed Fila opens, is read-only; a download goes to Inbox instead.
+    var downloadDirectory: String {
+        guard volume?.isReadOnly == true else { return directory }
+        return session.local.environment.inboxDirectory ?? directory
+    }
+
     // MARK: - Footer
 
     private func updateFooter() {

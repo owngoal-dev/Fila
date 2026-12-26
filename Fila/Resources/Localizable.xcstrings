@@ -15584,6 +15584,88 @@
         }
       }
     },
+    "Downloaded to Inbox" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم التنزيل إلى الوارد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In den Eingang geladen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloaded to Inbox"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descargado en Entrada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Téléchargé dans la boîte de réception"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scaricato in In entrata"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "受信ボックスにダウンロードしました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inbox에 다운로드됨"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baixado em Entrada"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загружено во «Входящие»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã tải về Inbox"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已下载到收件箱"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已下載到收件匣"
+          }
+        }
+      }
+    },
     "Downloading…" : {
       "localizations" : {
         "ar" : {
@@ -17719,6 +17801,88 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請輸入 http 或 https 網址。檔案會儲存到此檔案夾。"
+          }
+        }
+      }
+    },
+    "Enter an http or https URL. This folder is read-only, so the file is saved in Inbox." : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أدخل عنوان URL يبدأ بـ http أو https. هذا المجلد للقراءة فقط، لذا يُحفظ الملف في الوارد."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib eine http- oder https-URL ein. Dieser Ordner ist schreibgeschützt, daher wird die Datei im Eingang gesichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter an http or https URL. This folder is read-only, so the file is saved in Inbox."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introduce una URL http o https. Esta carpeta es de solo lectura, por lo que el archivo se guarda en Entrada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saisissez une URL http ou https. Ce dossier est en lecture seule ; le fichier est donc enregistré dans la boîte de réception."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserisci un URL http o https. Questa cartella è di sola lettura, quindi il file viene salvato in In entrata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "http または https のURLを入力してください。このフォルダは読み出し専用のため、ファイルは受信ボックスに保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "http 또는 https URL을 입력하십시오. 이 폴더는 읽기 전용이므로 파일은 Inbox에 저장됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digite um URL http ou https. Esta pasta é somente leitura, por isso o arquivo é salvo em Entrada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите адрес http или https. Эта папка доступна только для чтения, поэтому файл будет сохранён во «Входящие»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hãy nhập URL http hoặc https. Thư mục này chỉ cho phép đọc nên tệp sẽ được lưu vào Inbox."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请输入 http 或 https 网址。此文件夹为只读，文件会存储到收件箱。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請輸入 http 或 https 網址。此檔案夾為唯讀，檔案會儲存到收件匣。"
           }
         }
       }

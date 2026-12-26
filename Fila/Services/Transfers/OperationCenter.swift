@@ -675,7 +675,7 @@ final class OperationCenter: ObservableObject {
             || operation.kind == .extract
             || operation.kind == .download
         else { return }
-        Toast.show(operation.kind.completionTitle)
+        Toast.show(operation.completionNotice)
     }
 
     // MARK: - Background execution & breadcrumbs

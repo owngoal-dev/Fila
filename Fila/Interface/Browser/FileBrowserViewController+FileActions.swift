@@ -338,19 +338,21 @@ extension FileBrowserViewController {
 
     func download(pasted text: String) {
         guard let url = URLDownload.link(in: text) else { return promptDownload(initial: text) }
-        session.operations.download(url, into: directory)
+        session.operations.download(url, into: downloadDirectory)
     }
 
     func promptDownload(initial: String = "https://") {
         prompt(
             title: String(localized: "Download from URL"),
-            message: String(localized: "Enter an http or https URL. The file is saved in this folder."),
+            message: downloadDirectory == directory
+                ? String(localized: "Enter an http or https URL. The file is saved in this folder.")
+                : String(localized: "Enter an http or https URL. This folder is read-only, so the file is saved in Inbox."),
             placeholder: String(localized: "URL"),
             initial: initial,
             confirm: String(localized: "Download"),
         ) { [weak self] text in
             guard let self, let url = URLDownload.link(in: text) else { return }
-            session.operations.download(url, into: directory)
+            session.operations.download(url, into: downloadDirectory)
         }
     }
 

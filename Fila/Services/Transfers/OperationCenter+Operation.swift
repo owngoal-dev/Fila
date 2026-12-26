@@ -86,6 +86,12 @@ extension OperationCenter {
 
         var failureSummary: String? { failure.map { failureMessage ?? FailureText.summary(for: $0) } }
 
+        @MainActor var completionNotice: String {
+            guard kind == .download, let inbox = FileSession.shared.local.environment.inboxDirectory,
+                  affected == [inbox] else { return kind.completionTitle }
+            return String(localized: "Downloaded to Inbox")
+        }
+
         var isCancellable: Bool { isRunning && control != nil && !kind.isInstant }
 
         var isDaemonJob: Bool {
