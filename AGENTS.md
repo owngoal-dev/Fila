@@ -10,4 +10,4 @@ iOS 15+ file manager for custom firmware (roothide/rootless) with a privileged `
 ## PR Review & Hygiene
 
 - Every pull request must include `## AI assistance` and a substantive `## Self Agent Review Report` (`Stage 1: Requirement`, `Stage 2: Implementation approach`, `Stage 3: Code & Verification`) per `.github/pull_request_template.md`, enforced by the `PR hygiene` workflow.
-- Automated staged PR review runs via `.github/workflows/pr-review.yml` following `.github/prompts/pr-review.md` and publishes one advisory review with `pr-review:*` verdict labels.
+- Automated staged PR review runs via `.github/workflows/pr-review.yml` following `.github/prompts/auto-code-review.md` and publishes one advisory review with `auto-code-review:*` verdict labels.
